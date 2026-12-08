@@ -240,24 +240,24 @@ func (s *Schedule) Next(t time.Time) time.Time {
 	// time, or a FixedZone of 5:41:16) does not share.
 	m := t.Add(time.Minute - time.Duration(t.Second())*time.Second - time.Duration(t.Nanosecond()))
 	end := m.AddDate(maxYears, 0, 0)
+	// m is on a whole second, in every zone, as offsets are whole seconds.
 	for m.Before(end) {
 		w := m.In(loc)
-		if sec := w.Second(); sec != 0 || w.Nanosecond() != 0 {
+		if sec := w.Second(); sec != 0 {
 			// A change of offset by a part of a minute left m between two
 			// minutes of the wall clock: on to the next one.
-			m = m.Add(time.Minute - time.Duration(sec)*time.Second - time.Duration(w.Nanosecond()))
+			m = m.Add(time.Minute - time.Duration(sec)*time.Second)
 			continue
 		}
-		var next time.Time
+		var next time.Time // m's next minute, unless a skip goes further
 		switch {
 		case s.month&(1<<int(w.Month())) == 0:
-			next = earliest(time.Date(w.Year(), w.Month()+1, 1, 0, 0, 0, 0, loc))
+			next = earliest(time.Date(w.Year(), w.Month()+1, 1, 0, 0, 0, 0, loc)) //nomutant:arithmetic-base a skip that falls short finds the same minute, a minute at a time
 		case !s.dayMatches(w):
-			next = earliest(time.Date(w.Year(), w.Month(), w.Day()+1, 0, 0, 0, 0, loc))
+			next = earliest(time.Date(w.Year(), w.Month(), w.Day()+1, 0, 0, 0, 0, loc)) //nomutant:arithmetic-base a skip that falls short finds the same minute, a minute at a time
 		case s.hour&(1<<w.Hour()) == 0:
-			next = earliest(time.Date(w.Year(), w.Month(), w.Day(), w.Hour()+1, 0, 0, 0, loc))
+			next = earliest(time.Date(w.Year(), w.Month(), w.Day(), w.Hour()+1, 0, 0, 0, loc)) //nomutant:arithmetic-base a skip that falls short finds the same minute, a minute at a time
 		case s.minute&(1<<w.Minute()) == 0, repeated(w):
-			next = m.Add(time.Minute)
 		default:
 			return w
 		}
@@ -292,7 +292,7 @@ func daysIn(t time.Time) int {
 func earliest(t time.Time) time.Time {
 	_, now := t.Zone()
 	_, before := t.Add(-12 * time.Hour).Zone()
-	if before > now {
+	if before > now { //nomutant:conditionals-boundary with before equal to now, e is t
 		if e := t.Add(-time.Duration(before-now) * time.Second); sameWallMinute(e, t) {
 			return e
 		}

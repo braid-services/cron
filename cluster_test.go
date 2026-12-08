@@ -37,6 +37,7 @@ func inBubble(t *testing.T, start string, f func(t *testing.T)) {
 
 // A reply to a caller on another node waits for the dial to it; the cron
 // process does not, and starts each minute's runs on time meanwhile.
+// Guards I10.
 func TestReplyDoesNotHoldTheMinute(t *testing.T) {
 	inBubble(t, "2026-09-28T10:07:30Z", func(t *testing.T) {
 		gate := make(chan struct{})

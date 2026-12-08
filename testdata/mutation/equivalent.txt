@@ -1,0 +1,23 @@
+# Mutants of the package that scripts/mutate.sh reports as living and that
+# are equivalent: nothing observable changes, or only which of the errors
+# the package's contract allows comes back. One a line, "key  why it is
+# equivalent", the key as the script prints it: the first 16 hex digits of
+# the SHA-1 of the file's name, the lines the mutant changes with two lines
+# around them, and the lines that replace them, with no line numbers. A
+# mutant whose hash an earlier one in the same file has, in line order,
+# gets "-n" appended, n counting from 2. An edit to those lines makes a new
+# key, and the survivor is judged again. The script never removes a defer
+# or go statement, a :=, a send or a return, or a statement directly in a
+# select case, but it empties a whole branch, those included. gremlins'
+# equivalent mutants are marked on their line instead: //nomutant:<type>
+# <reason>.
+
+# Next's skips only save steps: with one gone, later(next, m+1m) walks a
+# minute at a time to the same minute.
+23a66691f3450a6f  spec.go Next: no month skipped, every minute of it is walked
+04bc623dd84f2044  spec.go Next: no day skipped, every minute of it is walked
+730926d8ea47162c  spec.go Next: no hour skipped, every minute of it is walked
+
+# due's halving only saves steps, and its walk's zero check only guards.
+7e654ab3ae500645  cron.go due: no halving, the walk from lo finds the same latest minute, a Next a minute
+250ab6394f22a79f  cron.go due: owed(lo) held, and a schedule that names a minute names the next within maxYears: Next is never zero in the walk

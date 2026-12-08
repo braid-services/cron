@@ -179,6 +179,7 @@ func TestRunsOnSchedule(t *testing.T) {
 	})
 }
 
+// Guards I02.
 func TestFirstRunIsTheMinuteAfterStart(t *testing.T) {
 	at(t, "2026-09-28T10:07:00Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
@@ -264,6 +265,7 @@ func TestSendAndCall(t *testing.T) {
 	})
 }
 
+// Guards I08.
 func TestFailures(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, logs *logBuf) {
 		f := &failures{}
@@ -298,19 +300,21 @@ func TestFailures(t *testing.T) {
 	})
 }
 
+// Guards I05.
 func TestOverlap(t *testing.T) {
 	for _, tc := range []struct {
 		overlap  cron.Overlap
 		started  string
 		running  string
 		failures string
+		skipped  int
 	}{
-		{cron.Allow, "job 10:08 UTC; job 10:09 UTC; job 10:10 UTC", "running 3", ""},
-		{cron.Forbid, "job 10:08 UTC", "running 1", ""},
-		{cron.Replace, "job 10:08 UTC; job 10:09 UTC; job 10:10 UTC", "running 1, failed: replaced", "10:08 replaced; 10:09 replaced"},
+		{cron.Allow, "job 10:08 UTC; job 10:09 UTC; job 10:10 UTC", "running 3", "", 0},
+		{cron.Forbid, "job 10:08 UTC", "running 1", "", 2},
+		{cron.Replace, "job 10:08 UTC; job 10:09 UTC; job 10:10 UTC", "running 1, failed: replaced", "10:08 replaced; 10:09 replaced", 0},
 	} {
 		t.Run(tc.overlap.String(), func(t *testing.T) {
-			at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+			at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, logs *logBuf) {
 				started, f := &runs{}, &failures{}
 				c, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{{Name: "job", Spec: "* * * * *", Overlap: tc.overlap, Action: blocking(started), OnFailure: f.on}}})
 				if err != nil {
@@ -320,12 +324,16 @@ func TestOverlap(t *testing.T) {
 				check(t, "started", started.String(), tc.started)
 				check(t, "failures", f.String(), tc.failures)
 				check(t, "job", inspect(t, n, c.Addr().PID())["job"], "* * * * * UTC, next 2026-09-28T10:11:00Z, last 2026-09-28T10:10:00Z, "+tc.running)
+				if got := strings.Count(logs.String(), "skipped a run"); got != tc.skipped {
+					t.Errorf("logged %d skips, want %d: %s", got, tc.skipped, logs)
+				}
 			})
 		})
 	}
-	check(t, "unknown", cron.Overlap(7).String(), "Overlap(7)")
+	check(t, "names", fmt.Sprint(cron.Allow, cron.Forbid, cron.Replace, cron.Overlap(7)), "allow forbid replace Overlap(7)")
 }
 
+// Guards I06.
 func TestTimeout(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		started, f := &runs{}, &failures{}
@@ -367,16 +375,44 @@ func TestRunDeadline(t *testing.T) {
 			{Name: "its own", Spec: "10 * * * *", Timeout: 10 * time.Second, OnFailure: f.on, Action: func(*proc.Process[proto.Message], cron.Run) error {
 				return context.DeadlineExceeded
 			}},
+			{Name: "no deadline", Spec: "11 * * * *", OnFailure: f.on, Action: func(*proc.Process[proto.Message], cron.Run) error {
+				return context.DeadlineExceeded
+			}},
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		sleepUntil(t, "2026-09-28T10:10:30Z")
+		sleepUntil(t, "2026-09-28T10:11:30Z")
 		check(t, "the context's deadline, and the run's", <-deadlines, "10:08:20 10:08:20")
-		check(t, "failures", f.String(), "10:09 timeout; 10:10 context deadline exceeded")
+		check(t, "failures", f.String(), "10:09 timeout; 10:10 context deadline exceeded; 10:11 context deadline exceeded")
 	})
 }
 
+// A run that ends past its Deadline, before the cron process could tell it
+// to exit, ends as it says.
+func TestRunEndsPastItsDeadline(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		f := &failures{}
+		_, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{
+			{Name: "late", Spec: "8 * * * *", Timeout: 10 * time.Second, OnFailure: f.on, Action: func(*proc.Process[proto.Message], cron.Run) error {
+				time.Sleep(15 * time.Second)
+				return nil
+			}},
+			// Its OnFailure holds the cron process up from 10:08:05 to 10:08:20.
+			{Name: "holds", Spec: "8 * * * *", OnFailure: func(cron.Run, string) { time.Sleep(15 * time.Second) }, Action: func(*proc.Process[proto.Message], cron.Run) error {
+				time.Sleep(5 * time.Second)
+				return errors.New("held")
+			}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:08:30Z")
+		check(t, "failures", f.String(), "")
+	})
+}
+
+// Guards I02, I04.
 func TestStartingDeadline(t *testing.T) {
 	last := func(s string) *cronv1.State {
 		w, _ := time.Parse(time.RFC3339, s)
@@ -433,6 +469,7 @@ func TestStartingDeadline(t *testing.T) {
 
 // A cron process that takes over in the middle of a minute starts the run
 // due in it that the one before did not: at once, not a minute later.
+// Guards I02.
 func TestResumeMidMinute(t *testing.T) {
 	at(t, "2026-09-28T10:09:00.300Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
@@ -454,6 +491,7 @@ func TestResumeMidMinute(t *testing.T) {
 	})
 }
 
+// Guards I11.
 func TestControl(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, logs *logBuf) {
 		ctx := t.Context()
@@ -537,6 +575,7 @@ func TestControl(t *testing.T) {
 
 // A job enabled owes nothing from while it was disabled, its
 // StartingDeadline notwithstanding.
+// Guards I02.
 func TestEnableOwesNothingMissed(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
@@ -559,6 +598,7 @@ func TestEnableOwesNothingMissed(t *testing.T) {
 	})
 }
 
+// Guards I11.
 func TestAddJobOnlyFromItsNode(t *testing.T) {
 	c := proctest.New(t, "a", "b")
 	if _, err := cron.Start(c.Node("a"), cron.Spec{}, proc.WithName("cron")); err != nil {
@@ -594,10 +634,12 @@ func TestInvalidSpecs(t *testing.T) {
 	}
 }
 
+// Guards I02.
 func TestChild(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
-		child, err := cron.Child("cron", cron.Spec{Jobs: []cron.Job{{Name: "every", Spec: "* * * * *", StartingDeadline: time.Hour, Action: r.action()}}})
+		resume := &cronv1.State{LastRun: map[string]*timestamppb.Timestamp{"every": timestamppb.New(time.Date(2026, 9, 28, 9, 0, 0, 0, time.UTC))}}
+		child, err := cron.Child("cron", cron.Spec{Resume: resume, Jobs: []cron.Job{{Name: "every", Spec: "* * * * *", StartingDeadline: time.Hour, Action: r.action()}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -614,12 +656,30 @@ func TestChild(t *testing.T) {
 			t.Fatalf("not restarted: %v", again)
 		}
 		sleepUntil(t, "2026-09-28T10:09:30Z")
-		check(t, "runs across the restart", r.String(), "every 10:08 UTC; every 10:09 UTC")
+		check(t, "runs across the restart", r.String(), "every 10:07 UTC; every 10:08 UTC; every 10:09 UTC")
+	})
+}
+
+// A job no date meets is never due, and holds nothing up.
+func TestNeverDue(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		r := &runs{}
+		c, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{
+			{Name: "never", Spec: "0 0 30 2 *", StartingDeadline: time.Hour, Action: r.action()},
+			{Name: "every", Spec: "* * * * *", Action: r.action()},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:09:30Z")
+		check(t, "runs", r.String(), "every 10:08 UTC; every 10:09 UTC")
+		check(t, "never", inspect(t, n, c.Addr().PID())["never"], "0 0 30 2 * UTC")
 	})
 }
 
 // A run due while the node stops cannot start: it is a failure like any
 // other.
+// Guards I09.
 func TestRunDueWhileTheNodeStops(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		hold := make(chan struct{})
@@ -656,6 +716,7 @@ func TestRunDueWhileTheNodeStops(t *testing.T) {
 
 // A StartingDeadline however long catches up, from however long ago, and
 // runs on time.
+// Guards I04.
 func TestLongestStartingDeadline(t *testing.T) {
 	at(t, "2026-09-28T10:09:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
@@ -681,6 +742,7 @@ func TestLongestStartingDeadline(t *testing.T) {
 // A StartingDeadline counts from the minute a run was due to the minute it
 // starts in: a run a minute late starts within a minute, and not within
 // any less.
+// Guards I04.
 func TestStartingDeadlineEdge(t *testing.T) {
 	at(t, "2026-09-28T10:09:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
@@ -703,6 +765,7 @@ func TestStartingDeadlineEdge(t *testing.T) {
 
 // Runs are linked to their cron process: they end when it does, with its
 // reason.
+// Guards I07.
 func TestRunsEndWithTheCronProcess(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		started := &runs{}
@@ -729,6 +792,7 @@ func TestRunsEndWithTheCronProcess(t *testing.T) {
 
 // A run Overlap Forbid skips is as good as run: State says it came due, so
 // a successor does not start it.
+// Guards I09.
 func TestStateCountsASkippedRun(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		started := &runs{}
@@ -751,6 +815,7 @@ func TestStateCountsASkippedRun(t *testing.T) {
 // A removed job's runs are still bounded by their Timeout, and a job added
 // again under its name counts them as its own: its Overlap sees them, and
 // its OnFailure hears how they end.
+// Guards I05.
 func TestAJobAddedAgainHasItsRuns(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		started, f := &runs{}, &failures{}
@@ -779,6 +844,7 @@ func TestAJobAddedAgainHasItsRuns(t *testing.T) {
 
 // A job removed while a run of it goes leaves the run going, until its
 // Timeout, and its end is told to nobody.
+// Guards I06.
 func TestRemoveLeavesRunsGoing(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		started, f := &runs{}, &failures{}

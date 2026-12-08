@@ -308,12 +308,13 @@ func (j *job) fresh(since time.Time) *job {
 
 // due is the latest minute up to now at which a run of j was due and may
 // still start: now itself, or, within the job's StartingDeadline, one it
-// missed.
+// missed. now is a whole minute of UTC's.
 func (j *job) due(now time.Time) (time.Time, bool) {
 	// The minute now is in on the job's clock, which a zone whose offset is
-	// not whole minutes starts apart from now's.
+	// not whole minutes starts apart from now's: now, a minute of UTC's, is
+	// a whole second of every zone's.
 	w := now.In(j.Location)
-	minute := w.Add(-time.Duration(w.Second())*time.Second - time.Duration(w.Nanosecond()))
+	minute := w.Add(-time.Duration(w.Second()) * time.Second)
 	lo := later(later(j.last, j.since), minute.Add(-j.StartingDeadline).Add(-time.Nanosecond)).In(j.Location)
 	owed := func(after time.Time) bool {
 		t := j.sched.Next(after)
@@ -324,7 +325,7 @@ func (j *job) due(now time.Time) (time.Time, bool) {
 	}
 	// A minute is due in (lo, now] and none in (hi, now]: halving between
 	// takes a Next a step, however many minutes were missed.
-	for hi := now; hi.Sub(lo) > time.Minute; {
+	for hi := now; hi.Sub(lo) > time.Minute; { //nomutant:conditionals-boundary the walk after finds the latest minute in a span of a minute or less
 		if mid := lo.Add(hi.Sub(lo) / 2); owed(mid) {
 			lo = mid
 		} else {
@@ -431,8 +432,7 @@ func (c *cron) loop() error {
 		}
 		m, err := c.p.ReceiveTimeout(c.wait(now))
 		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			continue
+		case errors.Is(err, context.DeadlineExceeded): // the clock is read again
 		case err != nil:
 			return err
 		case m.Down != nil:
@@ -441,11 +441,11 @@ func (c *cron) loop() error {
 			err := c.control(m)
 			if c.local(m.From) {
 				_ = m.Reply(&emptypb.Empty{}, err)
-				break
+			} else {
+				// Reply waits for the dial to a caller's node with no link
+				// from this one yet: the minute does not.
+				go func() { _ = m.Reply(&emptypb.Empty{}, err) }()
 			}
-			// Reply waits for the dial to a caller's node with no link
-			// from this one yet: the minute does not.
-			go func() { _ = m.Reply(&emptypb.Empty{}, err) }()
 		default:
 			c.p.Log().Warn("cron: dropped a message sent without a call", "from", m.From)
 		}

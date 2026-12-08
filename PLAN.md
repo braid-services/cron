@@ -23,7 +23,11 @@ runs on the empty module, and `braid.services/cron` resolves with
 `GOPROXY=direct`. Phase 1 is done (2026-12-08): the port, grpcproc's
 tests and the port's own, coverage at 100%, and the fixes found reading it
 against proc and in review, each with a test that fails without it
-(`CHANGES.md`). Phase 2 is next.
+(`CHANGES.md`). Phase 2's checks are in (2026-12-08): the fuzzers, the
+27 bugs put back, each caught by a test and the 20 a fuzzer reaches found
+by one within seconds, `docs/INVARIANTS.md`, and both mutation passes
+with every survivor killed by a test or marked equivalent; it is done
+when the nightly fuzz runs clean. Phase 3 is under way.
 
 ## Decisions
 
@@ -106,7 +110,15 @@ find it:
 - `replaceKeeps`: `Replace` leaves the previous run going;
 - `noTimeout`: a run past its `Timeout` is not told to exit;
 - `enableCatchesUp`: `EnableJob` starts a run missed while the job was
-  disabled.
+  disabled;
+- and one for each fix of the port (`CHANGES.md`), so that none comes
+  back: `minuteLate`, `deadlineOverflows`, `utcMinute`, `uncappedWait`,
+  `shortSearch`, `wallTimeout`, `lostTimeout`, `spawnFailCounts`,
+  `replyInline`; and `unlinked`, `failsNormal`, `forbidForgets`,
+  `addReplaces`, `addAnywhere`, `disableNothing` for what the list above
+  leaves unbroken. AddJob refused to another incarnation of
+  its node is not among them: within one binary a PID of the node's own
+  name is routed to the node itself, so no test reaches it.
 
 `docs/INVARIANTS.md` and `scripts/invariants.sh`; mutation testing weekly.
 

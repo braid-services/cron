@@ -80,3 +80,76 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// Parse's doc read apart from Parse, and a walk minute by minute that the
+// reading names: Parse must refuse what the doc names no schedule by and
+// read the rest, and Next must find the first minute the walk does, within
+// the forty days it walks.
+// Guards I01.
+func FuzzNext(f *testing.F) {
+	for _, tc := range []struct {
+		spec string
+		from time.Time
+		zone uint8 // in fuzzZones
+	}{
+		{"* * * * *", time.Date(2026, 9, 28, 10, 7, 30, 0, time.UTC), 0},
+		{"0 12 1,15 * 1", time.Date(2026, 9, 28, 13, 0, 0, 0, time.UTC), 0},
+		{"0 12 */2 * 1", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), 0},
+		{"0 0 * * fri#2", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), 0},
+		{"0 0 * * 5L,1#5", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), 0},
+		{"0 0 L * *", time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), 0},
+		{"0 0 29 2 *", time.Date(2028, 2, 1, 0, 0, 0, 0, time.UTC), 0},
+		// New York's clocks going back, and forward.
+		{"30 1 * * *", time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC), 1},
+		{"*/15 1 * * *", time.Date(2026, 11, 1, 5, 20, 0, 0, time.UTC), 1},
+		{"*/15 1 * * *", time.Date(2026, 11, 1, 5, 50, 0, 0, time.UTC), 1}, // between the two 01:00s
+		{"30 2 * * *", time.Date(2027, 3, 13, 12, 0, 0, 0, time.UTC), 1},
+		// Lord Howe's go back and forward by half an hour.
+		{"15,45 1 * * *", time.Date(2027, 4, 3, 12, 0, 0, 0, time.UTC), 3},
+		{"15,45 2 * * *", time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC), 3},
+		// Santiago's go forward at midnight.
+		{"0 0 * * *", time.Date(2026, 9, 5, 0, 0, 0, 0, time.UTC), 5},
+		{"59 23 * * *", time.Date(2027, 4, 3, 0, 0, 0, 0, time.UTC), 5},
+		{"@hourly", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 4},
+		{"0 0 1 JAN-mar,jul SUN-sat", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 2},
+		{"0-30/10 9-17/4 * * MON-FRI", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 2},
+		{"0 0 * * 7l,0#1", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+		{"0 0 31 * 0#5", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+		{"60 * * * *", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+		{"* * L/2 * *", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+		{"* * * * L", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+		{"* * * * 1#0", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+		{"@reboot", time.Date(2026, 9, 28, 10, 7, 0, 0, time.UTC), 0},
+	} {
+		f.Add(tc.spec, tc.from.Unix(), tc.zone)
+	}
+	f.Fuzz(func(t *testing.T, spec string, unix int64, zone uint8) {
+		s, err := cron.Parse(spec)
+		r, ok := read(spec)
+		if ok != (err == nil) {
+			t.Fatalf("Parse: %q: Parse says %v, the doc's reading says %v", spec, err, ok)
+		}
+		if !ok {
+			return
+		}
+		loc, err := time.LoadLocation(fuzzZones[int(zone)%len(fuzzZones)])
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Anywhere in the four centuries from 1900, to the second.
+		const first, span = -2208988800, 400 * 365 * 24 * 3600
+		at := (unix-first)%span + first
+		if at < first {
+			at += span
+		}
+		from := time.Unix(at, 0).In(loc)
+		limit := from.AddDate(0, 0, 40)
+		next, want := s.Next(from), r.walk(from, limit)
+		switch {
+		case want.IsZero() && !next.IsZero() && next.Before(limit):
+			t.Fatalf("Next: %q from %v: %v, which the walk does not name", spec, from, next)
+		case !want.IsZero() && !next.Equal(want):
+			t.Fatalf("Next: %q from %v: %v, the walk finds %v", spec, from, next, want)
+		}
+	})
+}

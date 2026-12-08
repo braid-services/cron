@@ -38,6 +38,7 @@ func nexts(t *testing.T, spec string, from time.Time, n int) string {
 	return strings.Join(out, "; ")
 }
 
+// Guards I01.
 func TestNext(t *testing.T) {
 	at := func(s string) time.Time {
 		t.Helper()
@@ -59,6 +60,14 @@ func TestNext(t *testing.T) {
 		{"0 0 L * *", "2026-01-15 00:00", 4, "Sat 2026-01-31 00:00 UTC; Sat 2026-02-28 00:00 UTC; Tue 2026-03-31 00:00 UTC; Thu 2026-04-30 00:00 UTC"},
 		{"0 0 1,L 2 *", "2027-06-01 00:00", 3, "Tue 2028-02-01 00:00 UTC; Tue 2028-02-29 00:00 UTC; Thu 2029-02-01 00:00 UTC"},
 		{"0 0 * * 5L", "2026-09-01 00:00", 3, "Fri 2026-09-25 00:00 UTC; Fri 2026-10-30 00:00 UTC; Fri 2026-11-27 00:00 UTC"},
+		// July 2026 ends on a Friday, the one 5L names.
+		{"0 0 * * 5L", "2026-07-01 00:00", 2, "Fri 2026-07-31 00:00 UTC; Fri 2026-08-28 00:00 UTC"},
+		// L, 5L and 5#2 beside other items.
+		{"0 0 L,15 * *", "2026-09-01 00:00", 3, "Tue 2026-09-15 00:00 UTC; Wed 2026-09-30 00:00 UTC; Thu 2026-10-15 00:00 UTC"},
+		{"0 0 * * 5L,1", "2026-09-20 00:00", 3, "Mon 2026-09-21 00:00 UTC; Fri 2026-09-25 00:00 UTC; Mon 2026-09-28 00:00 UTC"},
+		{"0 0 * * 5#2,1", "2026-09-06 00:00", 3, "Mon 2026-09-07 00:00 UTC; Fri 2026-09-11 00:00 UTC; Mon 2026-09-14 00:00 UTC"},
+		// A step of one, and a range of one value.
+		{"*/1 9-9 * * *", "2026-09-28 10:07", 2, "Tue 2026-09-29 09:00 UTC; Tue 2026-09-29 09:01 UTC"},
 		{"0 0 * * fri#2", "2026-09-01 00:00", 3, "Fri 2026-09-11 00:00 UTC; Fri 2026-10-09 00:00 UTC; Fri 2026-11-13 00:00 UTC"},
 		{"0 0 * * 1#5", "2026-10-01 00:00", 2, "Mon 2026-11-30 00:00 UTC; Mon 2027-03-29 00:00 UTC"},
 		{"0 0 * * 7L,1#1", "2026-10-01 00:00", 3, "Mon 2026-10-05 00:00 UTC; Sun 2026-10-25 00:00 UTC; Mon 2026-11-02 00:00 UTC"},
@@ -91,8 +100,10 @@ func TestNext(t *testing.T) {
 	}
 }
 
+// Guards I01.
 func TestNextAcrossClockChanges(t *testing.T) {
 	ny, berlin, santiago := zone(t, "America/New_York"), zone(t, "Europe/Berlin"), zone(t, "America/Santiago")
+	lordHowe := zone(t, "Australia/Lord_Howe")
 	for _, tc := range []struct {
 		spec string
 		from time.Time
@@ -115,6 +126,9 @@ func TestNextAcrossClockChanges(t *testing.T) {
 		{"0 0 * * *", time.Date(2026, 9, 5, 12, 0, 0, 0, santiago), 1, "Mon 2026-09-07 00:00 -03"},
 		{"0 1 * * *", time.Date(2026, 9, 5, 12, 0, 0, 0, santiago), 1, "Sun 2026-09-06 01:00 -03"},
 		{"30 23 * * *", time.Date(2026, 4, 4, 12, 0, 0, 0, santiago), 2, "Sat 2026-04-04 23:30 -03; Sun 2026-04-05 23:30 -04"},
+		// Lord Howe goes back half an hour at 02:00 on April 5: 01:30 to
+		// 02:00 comes twice, and 02:30 once.
+		{"*/15 1-2 * * *", time.Date(2026, 4, 5, 1, 20, 0, 0, lordHowe), 6, "Sun 2026-04-05 01:30 +11; Sun 2026-04-05 01:45 +11; Sun 2026-04-05 02:00 +1030; Sun 2026-04-05 02:15 +1030; Sun 2026-04-05 02:30 +1030; Sun 2026-04-05 02:45 +1030"},
 	} {
 		if got := nexts(t, tc.spec, tc.from, tc.n); got != tc.want {
 			t.Errorf("%q from %s:\n got %s\nwant %s", tc.spec, tc.from.Format(time.RFC3339), got, tc.want)

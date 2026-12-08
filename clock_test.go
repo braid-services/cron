@@ -18,6 +18,7 @@ func (c *clock) step(d time.Duration) { c.off.Add(int64(d)) }
 
 // A clock stepped back runs no minute twice: nothing runs until it is past
 // the last minute checked again, not even a job added meanwhile.
+// Guards I03.
 func TestClockSteppedBack(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		clk, r := &clock{}, &runs{}
@@ -42,6 +43,7 @@ func TestClockSteppedBack(t *testing.T) {
 
 // A clock stepped back and put right runs on from where it is put right:
 // the process reads it again within a minute.
+// Guards I03.
 func TestClockSteppedBackPutRight(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		clk, r := &clock{}, &runs{}
@@ -62,6 +64,7 @@ func TestClockSteppedBackPutRight(t *testing.T) {
 // A clock stepped forward skips the minutes between, as a cron process that
 // was not running would: but for the latest run a job's StartingDeadline
 // still allows.
+// Guards I04.
 func TestClockSteppedForward(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		clk, r := &clock{}, &runs{}
@@ -81,6 +84,7 @@ func TestClockSteppedForward(t *testing.T) {
 
 // A Timeout is time elapsed: a run is told to exit when it runs out,
 // whichever way the wall clock stepped meanwhile.
+// Guards I06.
 func TestTimeoutAcrossClockSteps(t *testing.T) {
 	for name, step := range map[string]time.Duration{"back": -time.Hour, "forward": time.Hour} {
 		t.Run(name, func(t *testing.T) {
@@ -105,6 +109,7 @@ func TestTimeoutAcrossClockSteps(t *testing.T) {
 
 // Clocks that go back repeat a minute, which runs the first time only;
 // clocks that go forward skip one, which does not run.
+// Guards I01.
 func TestClockChanges(t *testing.T) {
 	t.Run("back", func(t *testing.T) {
 		at(t, "2026-10-31T16:00:00Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
@@ -134,6 +139,7 @@ func TestClockChanges(t *testing.T) {
 
 // A zone whose offset is not whole minutes starts its minutes apart from
 // UTC's: each runs in the minute of the cron process that it starts in.
+// Guards I04.
 func TestZoneOffsetPartMinute(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
