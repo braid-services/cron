@@ -18,7 +18,12 @@ deleted; git keeps it.
 
 ## Status
 
-Drafted 2026-12-08; Q1 settled as D11. Phase 0 is next.
+Drafted 2026-12-08; Q1 settled as D11. Phase 0 is done (2026-12-08): CI
+runs on the empty module, and `braid.services/cron` resolves with
+`GOPROXY=direct`. Phase 1 is done (2026-12-08): the port, grpcproc's
+tests and the port's own, coverage at 100%, and the fixes found reading it
+against proc and in review, each with a test that fails without it
+(`CHANGES.md`). Phase 2 is next.
 
 ## Decisions
 

@@ -1,0 +1,71 @@
+# Changes
+
+## Unreleased
+
+The first release of `braid.services/cron`: jobs on crontab schedules, in
+a braid.services/proc process the application starts, every run a process
+of its own.
+
+### Moving from floatdrop/grpcproc v0.17.0
+
+The package is `github.com/floatdrop/grpcproc/cron` at v0.17.0, ported:
+the API is the same, and what changed is what a review of the port found.
+To move:
+
+- **Imports.** Import `braid.services/cron` for
+  `github.com/floatdrop/grpcproc/cron`,
+  `braid.services/cron/proto/braid/cron/v1` for its `cronv1`, and
+  braid.services/proc and braid.services/actor for grpcproc and its
+  actor.
+- **The wire.** Cron processes speak `braid.cron.v1`, not
+  `grpcproc.cron.v1`. A `State` saved by v0.17.0 has the same field:
+  `&cronv1.State{LastRun: old.GetLastRun()}` resumes from it.
+- **No `grpcprocctl cron`.** The inspect map shows each job as before.
+  To enable, disable or remove a job from outside, call the cron process
+  with a `braid.cron.v1.Control` through braid.services/inspect's
+  Inspector, whose `Call` takes any message.
+- **As a leader's singleton**, braid.services/leader's `Lease.Save`
+  returns an error, so `OnState` wraps it:
+  `OnState: func(s *cronv1.State) { _ = l.Save(s) }`.
+
+### Fixed
+
+- A reply to a caller on another node goes from a goroutine of its own.
+  proc's `Msg.Reply` waits for the dial to a node with no link from this
+  one yet, and on the cron process's goroutine that held up the minute's
+  runs; in v0.17.0 a `DisableJob` from a node the cron process had no
+  link to could delay or skip them.
+- A run's `Timeout` is told on time when the wall clock steps back. In
+  v0.17.0 the process waited for the earlier of the next minute and the
+  run's deadline, compared on the wall clock, so a step back of an hour
+  held the `Timeout` back an hour.
+- A clock stepped back and then put right is read again within a minute.
+  In v0.17.0 the process slept until the wall clock came back to the
+  minute it had last checked, by the clock as it was stepped, and missed
+  the runs due once it was put right.
+- A removed job's runs are still bounded by their `Timeout`, and a job
+  added again under its name counts them as its own: its `Overlap` sees
+  them, and its `OnFailure` hears how they end. In v0.17.0 they went on
+  with no `Timeout`, and a `Forbid` job added again started beside them.
+- `AddJob` is refused to a caller of another incarnation of the cron
+  process's node, not only of another node: its id names a job of another
+  OS process.
+- `Next` looks 41 years ahead, not 10: February 29 on a given weekday,
+  as `0 0 * 2 MON#5` names, comes as seldom as every 40 years, and a job
+  on such a spec never ran.
+- A run that cannot start, as when its node stops, is not reported come
+  due in the `State`, so a successor starts it late within its
+  `StartingDeadline`. In v0.17.0 the next leader resumed past it.
+- A `StartingDeadline` near the longest `time.Duration` catches up; in
+  v0.17.0 it overflowed, and its job never ran. A job resumed from long
+  ago finds the run it owes in a few calls of `Next`, not one for each
+  minute it missed, which held the cron process up.
+- A `StartingDeadline` counts from the minute a run was due to the minute
+  it starts in: in v0.17.0 a run a minute late started under any
+  deadline, a second's included.
+- The docs: an `AddJob` that fails with its ctx may have added the job.
+  The inspect map's `failed:` is why the job's last run to end failed;
+  with `Allow`, a run that ends well after a later one failed clears it.
+- The docs: `OnState` is told whenever a job's run comes due, a run
+  Overlap `Forbid` skips included, so a successor does not start that
+  run either; v0.17.0's said whenever a run starts.
