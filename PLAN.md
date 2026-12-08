@@ -27,7 +27,10 @@ against proc and in review, each with a test that fails without it
 27 bugs put back, each caught by a test and the 20 a fuzzer reaches found
 by one within seconds, `docs/INVARIANTS.md`, and both mutation passes
 with every survivor killed by a test or marked equivalent; it is done
-when the nightly fuzz runs clean. Phase 3 is under way.
+when the nightly fuzz runs clean. Phase 3 is done (2026-12-08): the
+README, the package doc and `docs/DESIGN.md`, each claim checked against
+the code, and the site's Schedules page, whose tests run a job across New
+York's clocks going back and a singleton across a change of leader.
 
 ## Decisions
 
