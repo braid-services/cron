@@ -42,9 +42,10 @@ var (
 // Parse reads a crontab spec: five fields, minute (0-59), hour (0-23), day
 // of month (1-31), month (1-12 or JAN-DEC) and day of week (0-7 or SUN-SAT,
 // Sunday being 0 and 7). A field is * or a comma-separated list of values,
-// ranges (1-5) and steps (*/15, 0-30/10, 5/20, which is 5-59/20). When both
-// day fields are restricted a day matching either runs, and when either
-// starts with * a day must match both, as in Vixie cron.
+// ranges (1-5) and steps (*/15, 0-30/10, and 5/20, from 5 to the field's
+// last value). When both day fields are restricted a day matching either
+// runs, and when either starts with * a day must match both, as in Vixie
+// cron.
 //
 // Beyond the standard, as in Quartz: L in the day of month is its
 // last day; in the day of week, 5L is the month's last Friday and 5#2 its

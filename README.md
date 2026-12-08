@@ -44,7 +44,7 @@ child, err := cron.Child("cron", spec)
 
 Five fields: minute, hour, day of month, month, day of week. Each is `*`
 or a list of values, ranges and steps (`0,30`, `9-17`, `*/15`, `0-30/10`,
-`5/20`, which is `5-59/20`). Months and weekdays take names (`JAN`,
+`5/20`, from 5 to the field's last value). Months and weekdays take names (`JAN`,
 `mon-fri`); Sunday is `0` or `7`. When both day fields are restricted a
 day matching either runs; when one starts with `*` a day must match both,
 as in Vixie cron.
@@ -98,7 +98,7 @@ process's goroutine, so it must not block, and the process logs it.
 | --- | --- |
 | `Allow` (default) | starts beside it |
 | `Forbid` | is skipped |
-| `Replace` | starts, once the previous one is told to exit with `replaced` |
+| `Replace` | starts at once, and the previous one is told to exit with `replaced` |
 
 ## Missed runs, and resuming
 
@@ -154,7 +154,13 @@ c = cron.Named("a", "cron") // a cron process by its node and name
 asks, the node or a process from inside its handler, as an address's
 `Call` does, and fails with `cron.ErrNoJob` or `cron.ErrJobExists` when it
 should. A removed job's runs already going go on, each until it ends or
-its `Timeout`. A job added again under the name counts them as its own.
+its `Timeout`; how they end is told to no one, unless a job is added
+again under the name, which counts them as its own.
+
+Changes last as long as the cron process. One its supervisor restarts, or
+the next leader starts, runs its `Spec`'s jobs again, resumed from the
+last `State`: a job disabled through a `Crontab` runs again, and one added
+is gone.
 
 ## From a console
 
