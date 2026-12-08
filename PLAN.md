@@ -18,8 +18,7 @@ deleted; git keeps it.
 
 ## Status
 
-Drafted 2026-12-08. Phase 0 is next, once the plan is reviewed and Q1 is
-settled.
+Drafted 2026-12-08; Q1 settled as D11. Phase 0 is next.
 
 ## Decisions
 
@@ -35,25 +34,14 @@ settled.
 | D8 | The cron process reads the wall clock through an unexported function, which `export_test.go` offsets. A test steps the clock back or forward inside a synctest bubble, whose timers keep their own time, as the monotonic clock does when the wall clock steps | No exported clock. grpcproc's tests never stepped the clock, so its claims about steps were untested |
 | D9 | `AddJob` keeps grpcproc's handover: the job's Go functions wait in a table of the package's under an id, which `Control.add` names, and the cron process takes them from it. Only a caller on its own node can add a job | `add` means nothing on another node, and the wire says so |
 | D10 | The first tag is v0.1.0, requiring proc v0.2.1 and actor v0.2.0 | Never tag a version not meant to exist, as the proxy keeps it |
+| D11 | Once in a cluster is as a leader's singleton, and a run may start twice around a change of leader. `OnState` does not block, and `Lease.Save` fits it, which does not wait: a run whose `State` had not reached a majority when its leader fell may start again on the next leader, and a deposed leader's cron process goes on until its quorum check fails, as leader's README says. v0.1.0 has no `Commit`, a hook the cron process would call before a minute's runs and `Lease.Checkpoint` would fit, so that a deposed leader cannot start a run and a successor resumes from every run started, at the price of a wait for a majority each minute with runs, and of a run lost when its leader falls after the commit | The README says a run may repeat around a change of leader, and that an action which must not keys its effect on `Run.Time` or fences with `Lease.Term`. `Commit` comes after |
 
 ## Open questions
 
 A question goes here with its default until decided and the phase that
 settles it, and moves to the decisions once settled.
 
-**Q1. A run at most once across leaders?** As a leader's singleton, a cron
-process passes `OnState` to `Lease.Save`, which does not wait. A run whose
-`State` had not reached a majority when its leader fell may start again on
-the next leader, and a deposed leader's cron process goes on until its
-quorum check fails, as leader's README says. A `Spec.Commit func(ctx, *State) error`,
-which the cron process calls before it starts a minute's runs and which
-`Lease.Checkpoint` fits, would rule both out: a deposed leader cannot
-commit, and a successor resumes from every run started. The price: a
-minute's runs wait for a majority, and a run whose leader fell after the
-commit is lost. *Default:* no `Commit` in v0.1.0. The README says a run may
-repeat around a change of leader, and that an action which must not keys
-its effect on `Run.Time` or fences with `Lease.Term`. `Commit` comes after.
-Settled before Phase 1.
+None is open.
 
 ## Phase 0: bootstrap
 
@@ -124,7 +112,7 @@ mutation pass leaves a survivor unexplained.
 
 - The README: schedules, zones and clock changes, runs and their actions,
   overlap and timeouts, missed runs and resuming, a job once in a cluster
-  as a leader's singleton and what that promises (Q1), changing jobs, and
+  as a leader's singleton and what that promises (D11), changing jobs, and
   from a console through the Inspector (D6).
 - The package doc.
 - `docs/DESIGN.md`, from grpcproc's section, with D5, D6 and D8.
@@ -146,7 +134,7 @@ The site's prerelease note goes.
 
 ## After
 
-- `Commit`, if Q1 leaves it for later.
+- `Commit`, for a run at most once across leaders (D11).
 - A job's `Disabled` kept in `State`, so that a job disabled from a
   console stays disabled when its cron process restarts or its leader
   changes. A restart starts again from its `Spec`'s jobs.
