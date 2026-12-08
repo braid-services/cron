@@ -8,8 +8,8 @@ process of its own, whose exit reason is its result. A job runs once in a
 cluster when its cron process is a braid.services/leader singleton.
 
 It is ported from floatdrop/grpcproc v0.17.0's cron package; grpcproc is
-frozen: nothing is fixed there. [PLAN.md](PLAN.md) says what comes and in
-what order, until v0.1.0.
+frozen: nothing is fixed there. [RELEASING.md](RELEASING.md) says how a
+release is made.
 
 ## Working rules
 

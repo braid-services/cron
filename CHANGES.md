@@ -1,10 +1,23 @@
 # Changes
 
-## Unreleased
+## v0.1.0 (2026-12-08)
 
 The first release of `braid.services/cron`: jobs on crontab schedules, in
 a braid.services/proc process the application starts, every run a process
-of its own.
+of its own, and once in a cluster as a braid.services/leader singleton.
+
+It is pre-1.0: a minor release may break the API or the wire, and its
+notes say how to move. It requires proc v0.2.1 and actor v0.2.0. Its
+tests, which run it as a leader singleton, require leader v0.2.0, and it
+runs as one on leader v0.3.0 as well.
+
+```sh
+go get braid.services/cron@v0.1.0
+```
+
+[pkg.go.dev/braid.services/cron](https://pkg.go.dev/braid.services/cron)
+has the API, [docs/DESIGN.md](docs/DESIGN.md) why each part is as it is,
+and [docs/INVARIANTS.md](docs/INVARIANTS.md) what the package promises.
 
 ### Moving from floatdrop/grpcproc v0.17.0
 
