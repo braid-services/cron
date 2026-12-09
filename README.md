@@ -150,11 +150,12 @@ c = cron.Named("a", "cron") // a cron process by its node and name
 ```
 
 `c` is a `cron.Crontab`, what `cron.Start` returns. Each change takes who
-asks, the node or a process from inside its handler, as an address's
-`Call` does, and fails with `cron.ErrNoJob` or `cron.ErrJobExists` when it
-should. A removed job's runs already going go on, each until it ends or
-its `Timeout`; how they end is told to no one, unless a job is added
-again under the name, which counts them as its own.
+asks, the node or a process from inside its handler (`proc.Self(ctx)` in
+an actor's), as an address's `Call` does, and fails with `cron.ErrNoJob`
+or `cron.ErrJobExists` when it should. A removed job's runs already going
+go on, each until it ends or its `Timeout`; how they end is told to no
+one, unless a job is added again under the name, which counts them as its
+own.
 
 Changes last as long as the cron process. One its supervisor restarts, or
 the next leader starts, runs its `Spec`'s jobs again, resumed from the

@@ -188,7 +188,8 @@ func Start(n *proc.Node, spec Spec, opts ...proc.SpawnOption) (Crontab, error) {
 
 // Crontab addresses a cron process, and changes its jobs: what Start
 // returns, or Named finds. from, in each of its methods, is who asks: the
-// Node, or a Process from inside its handler, as for proc.Addr.Call.
+// Node, or a Process from inside its handler (proc.Self(ctx) in an actor's),
+// as for proc.Addr.Call.
 type Crontab struct {
 	addr proc.Addr[*cronv1.Control]
 }

@@ -4,9 +4,9 @@ One module, `braid.services/cron`, released by a tag on main and its notes
 in [CHANGES.md](CHANGES.md), as proc, actor, etcd, otel, leader and pubsub
 are. No script: each step below is one command or one check.
 
-Before 1.0, a release that breaks the API or the wire (`braid.cron.v1`) is
-a minor one (v0.N.0), and its notes say how to move; one that breaks
-neither is a patch (v0.N.M).
+Before 1.0, a release that breaks the API or the wire (`braid.cron.v1`),
+or requires a release of a dependency that breaks its own, is a minor one
+(v0.N.0), and its notes say how to move; any other is a patch (v0.N.M).
 
 ## Before the tag
 

@@ -1,5 +1,31 @@
 # Changes
 
+## v0.2.0 (2026-12-09)
+
+For braid.services/actor v0.3.0, whose handlers take a context and the
+message, and proc v0.3.0. cron's API and `braid.cron.v1` are v0.1.0's,
+and so is its `State`: a cron process of v0.2.0 resumes from one v0.1.0
+saved. It is a minor release because it moves an application to actor
+v0.3.0.
+
+```sh
+go get braid.services/cron@v0.2.0
+```
+
+### Breaking
+
+- Requires proc v0.3.0 and actor v0.3.0, and its tests leader v0.4.0: an
+  application moves to them with it. Its own actors move as
+  [actor's notes](https://github.com/braid-services/actor/blob/v0.3.0/CHANGES.md)
+  say, and its singletons, if it uses leader, as
+  [leader's](https://github.com/braid-services/leader/blob/v0.4.0/CHANGES.md)
+  do.
+
+### Fixed
+
+- The docs: `from`, who asks in a `Crontab`'s methods, is `proc.Self(ctx)`
+  in an actor's handler.
+
 ## v0.1.0 (2026-12-08)
 
 The first release of `braid.services/cron`: jobs on crontab schedules, in

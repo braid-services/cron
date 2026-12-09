@@ -1,9 +1,9 @@
-braid.services/actor v0.2.0 h1:axbccqcn1bt2pmzSdYN26jqyNLjRX6mIc++3fDpzCOE=
-braid.services/actor v0.2.0/go.mod h1:LphhagjX6bTcTQTqLFg9EXG8sMA6v4ul/fsTlKh86VI=
-braid.services/leader v0.2.0 h1:1ZOd63n1koZ9TD2BCWJSzHeGsJS1S6R9uYfl1E6SxTI=
-braid.services/leader v0.2.0/go.mod h1:Tl8bUrnoZuIckX5drJqlXvgF4+4Ev9crV4YZnQwqweU=
-braid.services/proc v0.2.1 h1:d04jSnIQ1Lo48XpFw/jY33p3vTzC7sO9w3TRvFv9DVc=
-braid.services/proc v0.2.1/go.mod h1:obPxtAm5dQwC0JWLKAbhBnnK0596ed+XrTBn/NrRjhs=
+braid.services/actor v0.3.0 h1:DG69XbjTe5K2XYa8E1Q9yBn4ZWiD7Tdg4hqtH7+m6mc=
+braid.services/actor v0.3.0/go.mod h1:Yvw2MF7fBLpUH7bXnc1gLz5axbc4uAhji2XabhpE4Zw=
+braid.services/leader v0.4.0 h1:uB/F5oL/rAvioCPyaT+iPVxqxXEKREk5o22G1SfsPlc=
+braid.services/leader v0.4.0/go.mod h1:uucHjc8n6y/SE2CWReubOsOUg4JU6+AbyWLd3z7PrsQ=
+braid.services/proc v0.3.0 h1:NQFDMhTKBmTC33Mz7071k0aqIZHn6TCeVN0VeX4tZNE=
+braid.services/proc v0.3.0/go.mod h1:obPxtAm5dQwC0JWLKAbhBnnK0596ed+XrTBn/NrRjhs=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
