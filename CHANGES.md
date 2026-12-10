@@ -1,5 +1,26 @@
 # Changes
 
+## v0.4.0 (2026-12-10)
+
+For braid.services/proc v0.4.1, whose wire is v0.4.0's: a cluster moves
+to it all at once. cron's API, `braid.cron.v1` and its `State` are
+v0.2.0's: a cron process of v0.4.0 resumes from one v0.2.0 saved. From
+this release, cron's minor version is proc's, and there is no v0.3.
+
+```sh
+go get braid.services/cron@v0.4.0
+```
+
+### Breaking
+
+- Requires braid.services/proc v0.4.1 and actor v0.4.0, and its tests
+  leader v0.4.1. proc v0.4.0 changed the wire: a node of proc v0.4 and
+  one of an earlier release refuse each other's links. Stop the cluster
+  and start it again on v0.4, or start v0.4 nodes as a cluster of their
+  own and move the work to it, as [proc's
+  notes](https://github.com/braid-services/proc/blob/v0.4.0/CHANGES.md#v040-2026-12-10)
+  say.
+
 ## v0.2.0 (2026-12-09)
 
 For braid.services/actor v0.3.0, whose handlers take a context and the
