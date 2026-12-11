@@ -5,7 +5,7 @@ go 1.27.1
 require (
 	braid.services/actor v0.4.0
 	braid.services/leader v0.4.1
-	braid.services/proc v0.4.2
+	braid.services/proc v0.4.3
 	google.golang.org/protobuf v1.36.12
 )
 
