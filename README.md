@@ -221,6 +221,7 @@ mutation testing runs every week.
 
 ## Documentation
 
+- The guide on braid.services: [schedules](https://braid.services/docs/schedules).
 - [pkg.go.dev/braid.services/cron](https://pkg.go.dev/braid.services/cron):
   the API, each identifier with its contract, and a runnable example.
 - [docs/DESIGN.md](docs/DESIGN.md): runs as processes, the two clocks,
