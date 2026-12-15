@@ -17,6 +17,6 @@
 5704259286cbe914  spec.go Next: no day skipped, every minute of it is walked
 0fad0a95a73e67a0  spec.go Next: no hour skipped, every minute of it is walked
 
-# due's halving only saves steps, and its walk's zero check only guards.
-7e654ab3ae500645  cron.go due: no halving, the walk from lo finds the same latest minute, a Next a minute
-250ab6394f22a79f  cron.go due: owed(lo) held, and a schedule that names a minute names the next within maxYears: Next is never zero in the walk
+# due's halving only saves steps, and its second zero check only guards.
+754f9efc7e3d0147  cron.go due: no halving, the walk from the first run finds the same latest minute
+74f2f11d9607a0d1  cron.go due: once a minute matches, another matches within maxYears, so Next is never zero in the search

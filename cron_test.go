@@ -887,6 +887,37 @@ func TestAJobAddedAgainHasItsRuns(t *testing.T) {
 	})
 }
 
+// Forbid needs only one old run; Replace must end them all.
+// Guards I05.
+func TestOverlapWithSeveralRuns(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		started := &runs{}
+		j := cron.Job{Name: "job", Spec: "* * * * *", Action: blocking(started)}
+		c, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{
+			j, {Name: "other", Spec: "8 10 * * *", Action: blocking(&runs{})},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:09:30Z")
+		for _, policy := range []cron.Overlap{cron.Forbid, cron.Replace} {
+			if err := c.RemoveJob(t.Context(), n, j.Name); err != nil {
+				t.Fatal(err)
+			}
+			j.Overlap = policy
+			if err := c.AddJob(t.Context(), n, j); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+			synctest.Wait()
+		}
+		check(t, "started", started.String(), "job 10:08 UTC; job 10:09 UTC; job 10:11 UTC")
+		jobs := inspect(t, n, c.Addr().PID())
+		check(t, "job", jobs["job"], "* * * * * UTC, next 2026-09-28T10:12:00Z, last 2026-09-28T10:11:00Z, running 1, failed: replaced")
+		check(t, "other", jobs["other"], "8 10 * * * UTC, next 2026-09-29T10:08:00Z, last 2026-09-28T10:08:00Z, running 1")
+	})
+}
+
 // A job removed while a run of it goes leaves the run going, until its
 // Timeout, and its end is told to nobody.
 // Guards I06.

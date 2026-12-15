@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -327,25 +328,22 @@ func (j *job) due(now time.Time) (time.Time, bool) {
 	w := now.In(j.Location)
 	minute := w.Add(-time.Duration(w.Second()) * time.Second)
 	lo := later(later(j.last, j.since), minute.Add(-j.StartingDeadline).Add(-time.Nanosecond)).In(j.Location)
-	owed := func(after time.Time) bool {
-		t := j.sched.Next(after)
-		return !t.IsZero() && !t.After(now)
-	}
-	if !owed(lo) {
+	due := j.sched.Next(lo)
+	if due.IsZero() || due.After(now) {
 		return time.Time{}, false
 	}
-	// A minute is due in (lo, now] and none in (hi, now]: halving between
-	// takes a Next a step, however many minutes were missed.
-	for hi := now; hi.Sub(lo) > time.Minute; { //nomutant:conditionals-boundary the walk after finds the latest minute in a span of a minute or less
-		if mid := lo.Add(hi.Sub(lo) / 2); owed(mid) {
-			lo = mid
-		} else {
-			hi = mid
+	// The latest run is in [due, hi]. Halve long spans; in the last
+	// minute ask directly for the run after due.
+	for hi := now; due.Before(hi); {
+		after := due
+		if span := hi.Sub(due); span > time.Minute { //nomutant:conditionals-boundary,conditionals-negation only the number of probes changes
+			after = due.Add(span / 2)
 		}
-	}
-	var due time.Time
-	for t := j.sched.Next(lo); !t.IsZero() && !t.After(now); t = j.sched.Next(t) {
-		due = t
+		if next := j.sched.Next(after); next.IsZero() || next.After(hi) {
+			hi = after
+		} else {
+			due = next
+		}
 	}
 	return due, true
 }
@@ -482,15 +480,15 @@ func (c *cron) local(pid proc.PID) bool {
 	return proc.NodeID{Name: pid.Node, Incarnation: pid.Incarnation} == c.p.Node().ID()
 }
 
-// going is the runs of the job called name that go.
-func (c *cron) going(name string) []*run {
-	var rs []*run
-	for _, r := range c.runs {
-		if r.r.Job == name {
-			rs = append(rs, r)
+// going yields the active runs of name, including a removed job's.
+func (c *cron) going(name string) iter.Seq[*run] {
+	return func(yield func(*run) bool) {
+		for _, r := range c.runs {
+			if r.r.Job == name && !yield(r) {
+				return
+			}
 		}
 	}
-	return rs
 }
 
 // tick starts the runs due by now, a minute.
@@ -518,16 +516,16 @@ func (c *cron) start(j *job, due time.Time) bool {
 	if j.Timeout > 0 {
 		r.Deadline = time.Now().Add(j.Timeout)
 	}
-	if prev := c.going(j.Name); len(prev) > 0 {
-		switch j.Overlap {
-		case Forbid:
+	switch j.Overlap {
+	case Forbid:
+		for range c.going(j.Name) {
 			c.p.Log().Info("cron: skipped a run, the previous one still goes", "job", j.Name, "due", due)
 			j.last = due
 			return true
-		case Replace:
-			for _, old := range prev {
-				_ = c.p.Exit(old.pid, ReasonReplaced)
-			}
+		}
+	case Replace:
+		for old := range c.going(j.Name) {
+			_ = c.p.Exit(old.pid, ReasonReplaced)
 		}
 	}
 	action := j.Action
@@ -644,6 +642,10 @@ func (c *cron) state() *cronv1.State {
 // inspect publishes every job: its spec and zone, when it runs next and
 // last ran, and how its runs are going.
 func (c *cron) inspect() map[string]string {
+	running := make(map[string]int, min(len(c.jobs), len(c.runs)))
+	for _, r := range c.runs {
+		running[r.r.Job]++
+	}
 	out := make(map[string]string, len(c.jobs))
 	for _, j := range c.jobs {
 		parts := []string{j.Spec + " " + j.Location.String()}
@@ -656,7 +658,7 @@ func (c *cron) inspect() map[string]string {
 		if !j.last.IsZero() {
 			parts = append(parts, "last "+j.last.Format(time.RFC3339))
 		}
-		if n := len(c.going(j.Name)); n > 0 {
+		if n := running[j.Name]; n > 0 {
 			parts = append(parts, "running "+strconv.Itoa(n))
 		}
 		if j.failure != "" {
