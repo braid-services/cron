@@ -75,10 +75,10 @@ process was held up past its minute) is skipped, unless its job has a
 `StartingDeadline`: then the latest run missed within it starts, once,
 however many were missed. The deadline counts from the minute a run was
 due to the minute it starts in, on the job's clock, whose minutes a zone
-whose offset is not whole minutes starts apart from UTC's. The latest run
-owed is found by halving the span between the job's last run and now,
-which takes a call of `Next` a step, so a job resumed from long ago with a
-deadline as long costs no more than one resumed from a minute ago.
+whose offset is not whole minutes starts apart from UTC's. The first run
+owed comes from one call of `Next`. If it is due now, the search ends.
+Otherwise the search halves the span that can hold a later run, one
+call of `Next` per step, then walks the last minute.
 
 The process reports each job's last run, the minute it came due, as a
 `cronv1.State`, to `OnState` whenever a run comes due: one that started,

@@ -112,8 +112,8 @@ it starts in is within the deadline of the minute it was due, on the
 job's clock. A deadline however long finds it.
 
 - **Enforced by:** `due`: the minute now is in on the job's clock, less
-  the deadline, bounds the search, which halves the span to the latest
-  minute owed
+  the deadline, bounds the search. From the first minute owed, halve the
+  remaining span to find the latest
 - **Builds on:** nothing of proc's
 - **Guards:** TestClockSteppedForward, TestLongestStartingDeadline,
   TestStartingDeadline, TestStartingDeadlineEdge,
@@ -137,15 +137,16 @@ A run due while one of its job goes starts beside it (`Allow`), is skipped
 `replaced` (`Replace`). A run going is one of the job's name, a removed
 job's included.
 
-- **Enforced by:** `start`, on `going`, the runs the process has not seen
-  end
+- **Enforced by:** `start` takes the first of `going` for `Forbid`, all of
+  them for `Replace`, none for `Allow`
 - **Builds on:** proc's I21 (a monitor fires once, when it is due)
-- **Guards:** TestAJobAddedAgainHasItsRuns, TestOverlap, FuzzCron
+- **Guards:** TestAJobAddedAgainHasItsRuns, TestOverlap,
+  TestOverlapWithSeveralRuns, FuzzCron
 - **FuzzCron:** Runs, Ends
 - **Broken on purpose:** `forbidAllows`, `Forbid` starting the run:
-  TestAJobAddedAgainHasItsRuns, TestOverlap, TestStateCountsASkippedRun;
-  FuzzCron (Runs, 2 s). `replaceKeeps`, no `Exit`: TestOverlap; FuzzCron
-  (Ends, 3 s).
+  TestAJobAddedAgainHasItsRuns, TestOverlap, TestOverlapWithSeveralRuns,
+  TestStateCountsASkippedRun; FuzzCron (Runs, 2 s). `replaceKeeps`, no
+  `Exit`: TestOverlap, TestOverlapWithSeveralRuns; FuzzCron (Ends, 3 s).
 
 ## I06 A run past its Timeout is told to exit, by time elapsed
 

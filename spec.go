@@ -74,21 +74,24 @@ func parse(spec string) (*Schedule, error) {
 		return nil, fmt.Errorf("%q: want 5 fields, minute hour day-of-month month day-of-week, got %d", spec, len(fields))
 	}
 	s := &Schedule{spec: spec, domStar: fields[2][0] == '*', dowStar: fields[4][0] == '*'}
-	var err error
-	if s.minute, err = parseField(fields[0], 0, 59, nil); err != nil {
-		return nil, fmt.Errorf("%q: minute: %w", spec, err)
-	}
-	if s.hour, err = parseField(fields[1], 0, 23, nil); err != nil {
-		return nil, fmt.Errorf("%q: hour: %w", spec, err)
-	}
-	if s.dom, err = s.parseDOM(fields[2]); err != nil {
-		return nil, fmt.Errorf("%q: day of month: %w", spec, err)
-	}
-	if s.month, err = parseField(fields[3], 1, 12, monthNames); err != nil {
-		return nil, fmt.Errorf("%q: month: %w", spec, err)
-	}
-	if s.dow, err = s.parseDOW(fields[4]); err != nil {
-		return nil, fmt.Errorf("%q: day of week: %w", spec, err)
+	for i, field := range [...]struct {
+		name string
+		mask *uint64
+		item func(string) (uint64, error)
+	}{
+		{"minute", &s.minute, plain(0, 59, nil)},
+		{"hour", &s.hour, plain(0, 23, nil)},
+		{"day of month", &s.dom, s.parseDOM},
+		{"month", &s.month, plain(1, 12, monthNames)},
+		{"day of week", &s.dow, s.parseDOW},
+	} {
+		for item := range strings.SplitSeq(fields[i], ",") {
+			mask, err := field.item(item)
+			if err != nil {
+				return nil, fmt.Errorf("%q: %s: %w", spec, field.name, err)
+			}
+			*field.mask |= mask
+		}
 	}
 	return s, nil
 }
@@ -96,71 +99,49 @@ func parse(spec string) (*Schedule, error) {
 // String is the spec s was parsed from.
 func (s *Schedule) String() string { return s.spec }
 
-// parseField reads a field of plain items: values, ranges and steps.
-func parseField(field string, lo, hi int, names map[string]int) (uint64, error) {
-	var mask uint64
-	for item := range strings.SplitSeq(field, ",") {
-		m, err := parseItem(item, lo, hi, names)
-		if err != nil {
-			return 0, err
-		}
-		mask |= m
+// plain reads values, ranges and steps.
+func plain(lo, hi int, names map[string]int) func(string) (uint64, error) {
+	return func(item string) (uint64, error) {
+		return parseItem(item, lo, hi, names)
 	}
-	return mask, nil
 }
 
-// parseDOM reads the day of month, whose items may also be L.
-func (s *Schedule) parseDOM(field string) (uint64, error) {
-	var mask uint64
-	for item := range strings.SplitSeq(field, ",") {
-		if strings.EqualFold(item, "L") {
-			s.lastDOM = true
-			continue
-		}
-		m, err := parseItem(item, 1, 31, nil)
-		if err != nil {
-			return 0, err
-		}
-		mask |= m
+// parseDOM also accepts L for the last day of the month.
+func (s *Schedule) parseDOM(item string) (uint64, error) {
+	if strings.EqualFold(item, "L") {
+		s.lastDOM = true
+		return 0, nil
 	}
-	return mask, nil
+	return parseItem(item, 1, 31, nil)
 }
 
-// parseDOW reads the day of week, whose items may also be 5L or 5#2, and
-// where 7 is Sunday as 0 is.
-func (s *Schedule) parseDOW(field string) (uint64, error) {
-	var mask uint64
-	for item := range strings.SplitSeq(field, ",") {
-		if day, ok := strings.CutSuffix(strings.ToUpper(item), "L"); ok {
-			w, err := value(day, 0, 7, dayNames)
-			if err != nil {
-				return 0, err
-			}
-			s.lastDOW |= 1 << (w % 7)
-			continue
-		}
-		if day, nth, ok := strings.Cut(item, "#"); ok {
-			w, err := value(day, 0, 7, dayNames)
-			if err != nil {
-				return 0, err
-			}
-			n, err := value(nth, 1, 5, nil)
-			if err != nil {
-				return 0, fmt.Errorf("%q: %w", item, err)
-			}
-			s.nthDOW[w%7] |= 1 << n
-			continue
-		}
-		m, err := parseItem(item, 0, 7, dayNames)
+// parseDOW also accepts 5L and 5#2, and treats 7 as Sunday.
+func (s *Schedule) parseDOW(item string) (uint64, error) {
+	if day, ok := strings.CutSuffix(strings.ToUpper(item), "L"); ok {
+		w, err := value(day, 0, 7, dayNames)
 		if err != nil {
 			return 0, err
 		}
-		mask |= m
+		s.lastDOW |= 1 << (w % 7)
+		return 0, nil
 	}
+	if day, nth, ok := strings.Cut(item, "#"); ok {
+		w, err := value(day, 0, 7, dayNames)
+		if err != nil {
+			return 0, err
+		}
+		n, err := value(nth, 1, 5, nil)
+		if err != nil {
+			return 0, fmt.Errorf("%q: %w", item, err)
+		}
+		s.nthDOW[w%7] |= 1 << n
+		return 0, nil
+	}
+	mask, err := parseItem(item, 0, 7, dayNames)
 	if mask&(1<<7) != 0 {
 		mask = mask&^(1<<7) | 1
 	}
-	return mask, nil
+	return mask, err
 }
 
 // parseItem reads *, a value, a range, or either of those with a step.

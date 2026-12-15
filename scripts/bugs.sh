@@ -125,7 +125,7 @@ spec=spec.go
 bug startMinute FuzzCron Runs $cron 's/f := j\.fresh\(now\)/f := j.fresh(now.Add(-time.Minute))/'
 # A job with a StartingDeadline starts every run it missed, the earliest
 # first, not the latest only.
-bug catchUpEvery FuzzCron Runs $cron 's/(\tif !owed\(lo\) \{\n\t\treturn time\.Time\{\}, false\n\t\}\n)/$1\tif true {\n\t\treturn j.sched.Next(lo), true\n\t}\n/'
+bug catchUpEvery FuzzCron Runs $cron 's/for hi := now; due\.Before\(hi\); \{/for hi := now; false; {/'
 # A missed run starts after its StartingDeadline.
 bug pastDeadline FuzzCron Runs $cron 's/minute\.Add\(-j\.StartingDeadline\)/minute.Add(-2 * j.StartingDeadline)/'
 # A StartingDeadline lets a run start a minute later than it says.
@@ -160,7 +160,7 @@ bug shortSearch - - $spec 's/const maxYears = 41/const maxYears = 10/'
 # Forbid starts a run beside the previous one.
 bug forbidAllows FuzzCron 'Runs|State|Ends|OnFailure' $cron 's/(\t\t\tj\.last = due\n)\t\t\treturn true\n/$1/'
 # Replace leaves the previous run going.
-bug replaceKeeps FuzzCron 'Ends|OnFailure' $cron 's/\t\t\t\t_ = c\.p\.Exit\(old\.pid, ReasonReplaced\)\n/\t\t\t\t_ = old\n/'
+bug replaceKeeps FuzzCron 'Ends|OnFailure' $cron 's/_ = c\.p\.Exit\(old\.pid, ReasonReplaced\)/_ = old/'
 # A run past its Timeout is not told to exit.
 bug noTimeout FuzzCron 'Ends|OnFailure' $cron 's/\t\t\t_ = c\.p\.Exit\(r\.pid, ReasonTimeout\)\n//'
 # A Timeout is compared with the wall clock, which may have stepped.
