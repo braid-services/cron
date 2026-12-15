@@ -30,6 +30,7 @@ func TestClockSteppedBack(t *testing.T) {
 		}
 		sleepUntil(t, "2026-09-28T10:09:30Z")
 		clk.step(-time.Hour)
+		sleepUntil(t, "2026-09-28T10:10:30Z")
 		if err := c.AddJob(t.Context(), n, cron.Job{Name: "added", Spec: "* * * * *", Action: r.action()}); err != nil {
 			t.Fatal(err)
 		}
@@ -38,6 +39,30 @@ func TestClockSteppedBack(t *testing.T) {
 		check(t, "every", inspect(t, n, c.Addr().PID())["every"], "* * * * * UTC, next 2026-09-28T10:10:00Z, last 2026-09-28T10:09:00Z")
 		sleepUntil(t, "2026-09-28T11:10:30Z")
 		check(t, "once past it", r.String(), "every 10:08 UTC; every 10:09 UTC; added 10:10 UTC; every 10:10 UTC")
+	})
+}
+
+// Guards I02, I03.
+func TestActivationAfterClockStep(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		clk, r := &clock{}, &runs{}
+		j := cron.Job{Name: "enabled", Disabled: true, Spec: "8,11 10 * * *", StartingDeadline: time.Hour, Action: r.action()}
+		c, err := cron.Start(n, cron.WithClock(cron.Spec{Jobs: []cron.Job{j}}, clk.now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:09:30Z")
+		clk.step(-time.Hour)
+		if err := c.EnableJob(t.Context(), n, j.Name); err != nil {
+			t.Fatal(err)
+		}
+		j.Name, j.Disabled = "added", false
+		if err := c.AddJob(t.Context(), n, j); err != nil {
+			t.Fatal(err)
+		}
+		clk.step(time.Hour)
+		sleepUntil(t, "2026-09-28T10:11:30Z")
+		check(t, "nothing owed at 10:08", r.String(), "added 10:11 UTC; enabled 10:11 UTC")
 	})
 }
 
@@ -123,6 +148,20 @@ func TestClockChanges(t *testing.T) {
 			check(t, "November 1 and 2", r.String(), "back 01:30 EDT; back 01:30 EST")
 		})
 	})
+	t.Run("gap ends at 03:45", func(t *testing.T) {
+		at(t, "2026-09-26T12:15:00Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+			r := &runs{}
+			loc := zone(t, "Pacific/Chatham")
+			if _, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{
+				{Name: "strict", Spec: "45 3 * * *", Location: loc, Action: r.action()},
+				{Name: "late", Spec: "45 3 * * *", Location: loc, StartingDeadline: time.Hour, Action: r.action()},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			sleepUntil(t, "2026-09-26T14:00:00Z")
+			check(t, "both on time", r.String(), "late 03:45 +1345; strict 03:45 +1345")
+		})
+	})
 	t.Run("forward", func(t *testing.T) {
 		at(t, "2027-03-13T12:00:00Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 			r := &runs{}
@@ -134,6 +173,33 @@ func TestClockChanges(t *testing.T) {
 			sleepUntil(t, "2027-03-15T12:00:00Z")
 			check(t, "March 15 only", r.String(), "forward 02:30 EDT")
 		})
+	})
+}
+
+// Guards I02.
+func TestActivationInLocalMinute(t *testing.T) {
+	at(t, "2026-09-28T10:07:50Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		r := &runs{}
+		j := cron.Job{Name: "initial", Spec: "* * * * *", Location: time.FixedZone("LMT", 16), Action: r.action()}
+		disabled := j
+		disabled.Name, disabled.Disabled = "enabled", true
+		c, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{j, disabled}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.EnableJob(t.Context(), n, disabled.Name); err != nil {
+			t.Fatal(err)
+		}
+		j.Name = "added"
+		if err := c.AddJob(t.Context(), n, j); err != nil {
+			t.Fatal(err)
+		}
+		jobs := inspect(t, n, c.Addr().PID())
+		for _, name := range []string{"initial", "added", "enabled"} {
+			check(t, name, jobs[name], "* * * * * LMT, next 2026-09-28T10:09:00+00:00")
+		}
+		sleepUntil(t, "2026-09-28T10:09:00Z")
+		check(t, "activated at 10:08:06 LMT", r.String(), "added 10:09 LMT; enabled 10:09 LMT; initial 10:09 LMT")
 	})
 }
 

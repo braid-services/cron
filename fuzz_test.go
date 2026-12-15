@@ -9,8 +9,11 @@ import (
 )
 
 // Zones where a day is not always 24 hours: clocks go forward and back by an
-// hour, by half an hour (Lord Howe), and at a quarter-hour offset.
-var fuzzZones = []string{"UTC", "America/New_York", "Europe/London", "Australia/Lord_Howe", "Asia/Kathmandu", "America/Santiago"}
+// hour, by half an hour (Lord Howe) or by most of a day (Kwajalein).
+var fuzzZones = []string{
+	"UTC", "America/New_York", "Europe/London", "Australia/Lord_Howe",
+	"Asia/Kathmandu", "America/Santiago", "Pacific/Chatham", "Pacific/Kwajalein",
+}
 
 // A spec comes from a person, or a file, and a time from anywhere: Parse
 // must refuse what it cannot read and never panic, and what Next finds must
@@ -107,6 +110,8 @@ func FuzzNext(f *testing.F) {
 		// Lord Howe's go back and forward by half an hour.
 		{"15,45 1 * * *", time.Date(2027, 4, 3, 12, 0, 0, 0, time.UTC), 3},
 		{"15,45 2 * * *", time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC), 3},
+		{"45 3 * * *", time.Date(2026, 9, 26, 12, 15, 0, 0, time.UTC), 6},
+		{"0 18 * * *", time.Date(1969, 10, 1, 5, 59, 0, 0, time.UTC), 7},
 		// Santiago's go forward at midnight.
 		{"0 0 * * *", time.Date(2026, 9, 5, 0, 0, 0, 0, time.UTC), 5},
 		{"59 23 * * *", time.Date(2027, 4, 3, 0, 0, 0, 0, time.UTC), 5},

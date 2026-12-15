@@ -509,6 +509,9 @@ func TestControl(t *testing.T) {
 		if err := c.AddJob(ctx, n, cron.Job{Name: "c", Spec: "bad"}); err == nil {
 			t.Error("AddJob of a bad job")
 		}
+		if err := c.AddJob(ctx, n, cron.Job{Name: "\xff", Spec: "@daily", Action: r.action()}); err == nil {
+			t.Error("added a job whose name State cannot encode")
+		}
 		sleepUntil(t, "2026-09-28T10:08:30Z")
 		check(t, "added", r.String(), "a 10:08 UTC; b 10:08 UTC")
 
@@ -617,6 +620,7 @@ func TestAddJobOnlyFromItsNode(t *testing.T) {
 func TestInvalidSpecs(t *testing.T) {
 	ok := cron.Func(func(context.Context, cron.Run) error { return nil })
 	for want, spec := range map[string]cron.Spec{
+		"cron: a job needs a valid UTF-8 Name":      {Jobs: []cron.Job{{Name: "\xff", Spec: "@daily", Action: ok}}},
 		"cron: a job needs a Name":                  {Jobs: []cron.Job{{Spec: "@daily", Action: ok}}},
 		`cron: job "x": "@often": unknown macro`:    {Jobs: []cron.Job{{Name: "x", Spec: "@often", Action: ok}}},
 		`cron: job "x" has no Action`:               {Jobs: []cron.Job{{Name: "x", Spec: "@daily"}}},
@@ -634,15 +638,20 @@ func TestInvalidSpecs(t *testing.T) {
 	}
 }
 
-// Guards I02.
+// Guards I02, I09.
 func TestChild(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		r := &runs{}
 		resume := &cronv1.State{LastRun: map[string]*timestamppb.Timestamp{"every": timestamppb.New(time.Date(2026, 9, 28, 9, 0, 0, 0, time.UTC))}}
-		child, err := cron.Child("cron", cron.Spec{Resume: resume, Jobs: []cron.Job{{Name: "every", Spec: "* * * * *", StartingDeadline: time.Hour, Action: r.action()}}})
+		child, err := cron.Child("cron", cron.Spec{
+			Jobs:    []cron.Job{{Name: "every", Spec: "* * * * *", StartingDeadline: time.Hour, Action: r.action()}},
+			Resume:  resume,
+			OnState: func(st *cronv1.State) { st.LastRun["every"].Seconds -= 60 },
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		resume.LastRun["every"].Seconds = time.Now().Add(time.Hour).Unix()
 		if _, err := actor.Supervise(n, actor.Spec{Children: []actor.ChildSpec{child}}); err != nil {
 			t.Fatal(err)
 		}
@@ -657,6 +666,42 @@ func TestChild(t *testing.T) {
 		}
 		sleepUntil(t, "2026-09-28T10:09:30Z")
 		check(t, "runs across the restart", r.String(), "every 10:07 UTC; every 10:08 UTC; every 10:09 UTC")
+	})
+}
+
+// Guards I09.
+func TestChildInstances(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		r := &runs{}
+		opts := []proc.SpawnOption{proc.WithLabel("scheduled")}
+		first, err := cron.Child("first", cron.Spec{Jobs: []cron.Job{
+			{Name: "every", Spec: "* * * * *", Action: r.action()},
+		}}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts[0] = proc.WithLabel("changed")
+		second := first
+		second.Name = "second"
+		if _, err := actor.Supervise(n, actor.Spec{Children: []actor.ChildSpec{first, second}}); err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:08:30Z")
+		if err := cron.Named("a", "second").DisableJob(t.Context(), n, "every"); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := n.Whereis("first")
+		b, _ := n.Whereis("second")
+		info, _ := n.Process(a)
+		check(t, "child label", info.Label, "scheduled")
+		check(t, "first", inspect(t, n, a)["every"], "* * * * * UTC, next 2026-09-28T10:09:00Z, last 2026-09-28T10:08:00Z")
+		check(t, "second", inspect(t, n, b)["every"], "* * * * * UTC, disabled, last 2026-09-28T10:08:00Z")
+		sleepUntil(t, "2026-09-28T10:09:30Z")
+		if err := n.Exit(t.Context(), b, "restart"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		check(t, "each resumes from its own state", r.String(), "every 10:08 UTC; every 10:08 UTC; every 10:09 UTC; every 10:09 UTC")
 	})
 }
 

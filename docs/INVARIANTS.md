@@ -15,9 +15,9 @@ it.
 IDs are stable: an invariant that goes keeps its number retired, and a new
 one takes the next.
 
-The breaks were made on 2026-12-08, each edit run with `go test -race`
-over the package and undone. A break named in `scripts/bugs.sh` is put
-back by it, and a fuzzer must find it too, unless no fuzzer reaches it:
+Each break is run with `go test -race` and undone. A break named in
+`scripts/bugs.sh` is put back by it, and a fuzzer must find it too,
+unless no fuzzer reaches it:
 its time, its build included, is a run of `scripts/bugs.sh fuzz` on 14
 CPUs shared with other work, each bug fuzzed from the repository's corpus
 alone. The fuzzer's runs are random: a time is one run's.
@@ -43,14 +43,16 @@ not exist; one they repeat is named the first time only. No match is
 further than 40 years from the last.
 
 - **Enforced by:** `parse`, `parseItem`; `Next` walks the wall clock's
-  minutes, `dayMatches`, `repeated`; `maxYears`
+  minutes, `advance` stops at zone changes, `dayMatches`, `repeated`; `maxYears`
 - **Builds on:** nothing of proc's
 - **Guards:** TestClockChanges, TestNext, TestNextAcrossClockChanges,
   FuzzNext
 - **FuzzNext:** Next
 - **Broken on purpose:** `repeatTwice`, a repeated minute named twice:
   TestClockChanges, TestNextAcrossClockChanges, the package's example;
-  FuzzNext (Next, 3 s). `bothDays`, both day fields always required:
+  FuzzNext (Next, 3 s). `skipChange`, a jump past a clock change:
+  TestClockChanges, TestNextAcrossClockChanges; FuzzNext (Next).
+  `bothDays`, both day fields always required:
   TestNext; FuzzNext (Next, 2 s). `nthWeek`, `5#2` the third Friday:
   TestNext; FuzzNext (Next, 3 s). `shortSearch`, ten years ahead only: TestNext; no fuzzer, whose
   walk is forty days.
@@ -64,10 +66,12 @@ a `State` it resumed owes it, and none for a minute owed while the job was
 disabled.
 
 - **Enforced by:** `due` counts from `later(j.last, j.since)`; `fresh` and
-  `EnableJob` set `since` to the minute now; a job resumed takes its
+  `EnableJob` set `since` to the activation instant, no earlier than the
+  last minute checked (`control`); a job resumed takes its
   `last` from the `State` and no `since` (`run`)
 - **Builds on:** nothing of proc's
-- **Guards:** TestChild, TestEnableOwesNothingMissed,
+- **Guards:** TestActivationAfterClockStep, TestActivationInLocalMinute,
+  TestChild, TestEnableOwesNothingMissed,
   TestFirstRunIsTheMinuteAfterStart, TestResumeMidMinute,
   TestStartingDeadline, FuzzCron
 - **FuzzCron:** Runs
@@ -77,7 +81,9 @@ disabled.
   `resumeAgain`, a resumed job owed its last run again: TestChild,
   TestStartingDeadline; FuzzCron (Runs, 2 s). `enableCatchesUp`, an
   enabled job owed what it missed: TestEnableOwesNothingMissed; FuzzCron
-  (Runs, 3 s).
+  (Runs, 3 s). `utcActivation`, activation rounded down to a UTC minute:
+  TestActivationInLocalMinute; FuzzCron (Runs). `reopenMinute`, activation
+  before the last minute checked: TestActivationAfterClockStep; FuzzCron (Runs).
 
 ## I03 A clock stepped back runs nothing again, and is read again within a minute
 
@@ -86,13 +92,14 @@ minute checked again, not even a job added meanwhile. Either way it
 steps, the process reads it again within a minute.
 
 - **Enforced by:** `loop` ticks only once `now` is past `checked` and a
-  minute; `wait` is a minute at most
+  minute; `wait` is a minute at most; `control` respects `checked`
 - **Builds on:** nothing of proc's
-- **Guards:** TestClockSteppedBack, TestClockSteppedBackPutRight,
-  FuzzCron
+- **Guards:** TestActivationAfterClockStep, TestClockSteppedBack,
+  TestClockSteppedBackPutRight, FuzzCron
 - **FuzzCron:** Runs
 - **Broken on purpose:** `stepBack`, a tick whenever the minute changes:
-  TestClockSteppedBack; FuzzCron (Runs, 3 s). `uncappedWait`, a wait until
+  TestClockSteppedBack; FuzzCron (Runs, 3 s). `reopenMinute`, as in I02:
+  TestActivationAfterClockStep; FuzzCron (Runs). `uncappedWait`, a wait until
   the minute after `checked`: TestClockSteppedBackPutRight; FuzzCron
   (Runs, 2 s).
 
@@ -121,7 +128,7 @@ job's clock. A deadline however long finds it.
   `deadlineOverflows`: TestLongestStartingDeadline,
   TestStartingDeadlineEdge; no fuzzer, whose deadlines are short.
   `utcMinute`, lateness counted on UTC's clock: TestZoneOffsetPartMinute;
-  no fuzzer, whose jobs are in UTC.
+  FuzzCron (Runs).
 
 ## I05 Forbid skips a run while one goes; Replace ends the one going
 
@@ -192,18 +199,23 @@ is one, and otherwise to no one.
 
 The `State` reported to `OnState`, whenever a run comes due, names for
 each job the minute of its last run that came due: one that started, or
-one `Forbid` skipped. A run that could not start did not come due.
+one `Forbid` skipped. A run that could not start did not come due. Each
+supervised child keeps its own restart state and inspect map; neither the
+caller nor `OnState` can change what it resumes.
 
 - **Enforced by:** `start` sets `j.last` once the run is spawned or
-  skipped, and `tick` reports when one was
+  skipped, and `tick` reports when one was; `Child` uses `actor.ChildInstance`
+  (actor I26), `build` copies `Resume` and `report` copies for `OnState`
 - **Builds on:** nothing of proc's
-- **Guards:** TestRunDueWhileTheNodeStops, TestStateCountsASkippedRun,
-  FuzzCron
+- **Guards:** TestChild, TestChildInstances, TestRunDueWhileTheNodeStops,
+  TestStateCountsASkippedRun, FuzzCron
 - **FuzzCron:** State
 - **Broken on purpose:** `forbidForgets`, a skipped run not counted:
   TestStateCountsASkippedRun, TestOverlap; FuzzCron (State, 4 s).
   `spawnFailCounts`, a run that could not start counted:
   TestRunDueWhileTheNodeStops; no fuzzer, whose node does not stop.
+  Share the process across children: TestChildInstances. Pass `Resume` or
+  the reported state by reference: TestChild.
 
 ## I10 The cron process waits on nothing but its mailbox and the clock
 
@@ -245,5 +257,6 @@ rest succeed, enabling a job enabled or disabling one disabled included.
   binary a PID of the node's own name is routed to the node itself.
 - A run once in a cluster is not at most once: around a change of leader
   it may start twice (the README's "Once in a cluster").
-- FuzzCron runs one node, in UTC, whose node never stops; what needs two
-  nodes, another zone or a stopping node is guarded by tests alone.
+- FuzzCron runs one node with fixed offsets, without a supervisor. Tests
+  cover the cron process across zone changes, under a supervisor, on
+  multiple nodes and on a node that stops.
