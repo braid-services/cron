@@ -46,9 +46,13 @@ its name, which counts the run as its own: for `Overlap` and its
 The process wakes at the start of each minute by the wall clock and
 starts what is due, in each job's `Location`, UTC by default so that nodes
 agree. `Next` finds a minute on the zone's clock: a minute clocks skip
-does not exist, and one they repeat runs the first time only. It looks up
-to 41 years ahead: February 29 on a given weekday, as `0 0 * 2 SUN#5`
-names, comes as seldom as every 40 years.
+does not exist, and one they repeat runs the first time only. A jump to
+the next hour, day or month stops at a zone change: the new clock can
+start partway through a matching hour. The difference in offsets at the
+last change tells how long a repeated interval lasts.
+
+`Next` looks up to 41 years ahead: February 29 on a given weekday, as
+`0 0 * 2 SUN#5` names, comes as seldom as every 40 years.
 
 Two clocks are in play, and each does what it is good at. The schedule is
 the wall clock's, read through `now`, an unexported function a test
@@ -113,9 +117,14 @@ works from the cron process's node alone, this incarnation of it: an
 did not hand over finds no job.
 
 A job added or enabled owes nothing from before: its runs are due from
-the minute after. A restart starts again from its `Spec`'s jobs, resumed
-from the last `State`: what was added, removed, enabled or disabled since
-is as the `Spec` has it.
+the next local minute after both the change and the last tick. A restart
+starts again from its `Spec`'s jobs, resumed from the last `State`: what was
+added, removed, enabled or disabled since is as the `Spec` has it.
+
+`actor.ChildInstance` binds the resume state and inspect function to one
+supervised child across its restarts. Two children built from the same
+spec share neither. `Start` and `Child` copy `Resume`, and `OnState` gets
+its own snapshot, so callers cannot change the restart state.
 
 ## Why there is no model
 

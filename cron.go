@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -23,7 +24,7 @@ import (
 
 // Job is a task run on a schedule.
 type Job struct {
-	// Name identifies the job in its cron process.
+	// Name identifies the job in its cron process. It must be nonempty UTF-8.
 	Name string
 	// Spec is when the job runs, in crontab syntax: see Parse.
 	Spec string
@@ -163,9 +164,10 @@ type Spec struct {
 	Jobs []Job
 	// Resume is the State an earlier cron process reported through
 	// OnState: each job's last run, from which a job with a
-	// StartingDeadline catches up on what it missed since.
+	// StartingDeadline catches up on what it missed since. Start and Child
+	// take a copy.
 	Resume *cronv1.State
-	// OnState, if set, is given the process's State every time a job's
+	// OnState, if set, is given its own copy of the State every time a job's
 	// run comes due. It runs on the cron process's goroutine, so it must
 	// not block. A cron process that a supervisor restarts resumes from the
 	// last State it reported, whether OnState is set or not.
@@ -208,13 +210,18 @@ func (c Crontab) String() string { return c.addr.String() }
 // Child checks spec and returns a child for a supervisor, registered as
 // name unless name is empty, that runs a cron process for it. A restart
 // starts again from spec's jobs, resumed from the last State: jobs added,
-// removed, enabled or disabled since are as spec has them.
+// removed, enabled or disabled since are as spec has them. Each child
+// built from the returned spec keeps its own State.
 func Child(name string, spec Spec, opts ...proc.SpawnOption) (actor.ChildSpec, error) {
 	s, err := build(spec)
 	if err != nil {
 		return actor.ChildSpec{}, err
 	}
-	return actor.ChildFunc(name, s.run, s.options(opts)...), nil
+	opts = slices.Clone(opts)
+	return actor.ChildInstance(name, func() (func(*proc.Process[*cronv1.Control]) error, []proc.SpawnOption) {
+		child := *s
+		return child.run, child.options(opts)
+	}), nil
 }
 
 // AddJob adds job to the cron process. from must be on its node: a job
@@ -270,7 +277,7 @@ func (c Crontab) control(ctx context.Context, from proc.Caller, op *cronv1.Contr
 type job struct {
 	Job
 	sched *Schedule
-	// since is when the job was added or enabled: no run is owed before.
+	// since excludes runs through activation or a later minute already checked.
 	since time.Time
 	// last is the minute the job's last run was due.
 	last    time.Time
@@ -286,6 +293,9 @@ type run struct {
 func newJob(j Job) (*job, error) {
 	if j.Name == "" {
 		return nil, errors.New("cron: a job needs a Name")
+	}
+	if !utf8.ValidString(j.Name) {
+		return nil, errors.New("cron: a job needs a valid UTF-8 Name")
 	}
 	sched, err := parse(j.Spec)
 	switch {
@@ -361,7 +371,7 @@ type process struct {
 }
 
 func build(spec Spec) (*process, error) {
-	s := &process{onState: spec.OnState, resume: spec.Resume, now: spec.now}
+	s := &process{onState: spec.OnState, resume: proto.CloneOf(spec.Resume), now: spec.now}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -387,11 +397,11 @@ func (s *process) options(opts []proc.SpawnOption) []proc.SpawnOption {
 func (s *process) inspect() map[string]string { return s.cur.inspect() }
 
 func (s *process) run(p *proc.Process[*cronv1.Control]) error {
-	now := s.now().Truncate(time.Minute)
+	now := s.now()
 	// The minute it starts in is checked at once: a job resumed from a
 	// State may owe a run due in it, which the process that reported the
 	// State did not start. A job it did not resume is owed nothing yet.
-	c := &cron{p: p, now: s.now, checked: now.Add(-time.Minute), report: s.report, runs: map[proc.Ref]*run{}}
+	c := &cron{p: p, now: s.now, checked: now.Truncate(time.Minute).Add(-time.Minute), report: s.report, runs: map[proc.Ref]*run{}}
 	for _, j := range s.jobs {
 		f := j.fresh(now)
 		if t, ok := s.resume.GetLastRun()[j.Name]; ok {
@@ -407,7 +417,7 @@ func (s *process) run(p *proc.Process[*cronv1.Control]) error {
 func (s *process) report(st *cronv1.State) {
 	s.resume = st
 	if s.onState != nil {
-		s.onState(st)
+		s.onState(proto.CloneOf(st))
 	}
 }
 
@@ -572,7 +582,8 @@ func (c *cron) failed(j *job, r Run, reason string) {
 }
 
 func (c *cron) control(m proc.Msg[*cronv1.Control]) error {
-	now := c.now().Truncate(time.Minute)
+	// A clock step back does not reopen a minute already checked.
+	now := later(c.checked, c.now())
 	switch op := m.Body.GetOp().(type) {
 	case *cronv1.Control_Add:
 		if !c.local(m.From) {
@@ -636,7 +647,7 @@ func (c *cron) inspect() map[string]string {
 	out := make(map[string]string, len(c.jobs))
 	for _, j := range c.jobs {
 		parts := []string{j.Spec + " " + j.Location.String()}
-		switch next := j.sched.Next(later(c.checked, j.last).In(j.Location)); {
+		switch next := j.sched.Next(later(c.checked, later(j.last, j.since)).In(j.Location)); {
 		case j.Disabled:
 			parts = append(parts, "disabled")
 		case !next.IsZero():

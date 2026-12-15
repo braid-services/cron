@@ -110,6 +110,12 @@ func TestNextAcrossClockChanges(t *testing.T) {
 		n    int
 		want string
 	}{
+		// A zone bound at the end of a leap year need not be ahead of us.
+		{"@hourly", time.Date(2040, 12, 31, 12, 30, 0, 0, ny), 1, "Mon 2040-12-31 13:00 EST"},
+		// Chatham skips 02:45 to 03:45. Kwajalein repeats 23 hours.
+		{"45 3 * * *", time.Date(2026, 9, 27, 1, 0, 0, 0, zone(t, "Pacific/Chatham")), 1, "Sun 2026-09-27 03:45 +1345"},
+		{"0 18 * * *", time.Date(1969, 9, 30, 6, 59, 0, 0, time.UTC).In(zone(t, "Pacific/Kwajalein")), 2, "Tue 1969-09-30 18:00 +11; Wed 1969-10-01 18:00 -12"},
+		{"0 18 * * *", time.Date(1969, 10, 1, 5, 59, 0, 0, time.UTC).In(zone(t, "Pacific/Kwajalein")), 1, "Wed 1969-10-01 18:00 -12"},
 		// Clocks go forward: 02:30 does not exist on March 8.
 		{"30 2 * * *", time.Date(2026, 3, 7, 12, 0, 0, 0, ny), 2, "Mon 2026-03-09 02:30 EDT; Tue 2026-03-10 02:30 EDT"},
 		// Clocks go back: 01:30 comes twice on November 1, and runs once.
@@ -196,6 +202,12 @@ func TestHugeSteps(t *testing.T) {
 // A zone whose offset is not whole minutes, like local mean time or a
 // FixedZone, has minutes of its own: Next is on them, not on UTC's.
 func TestNextOffBySeconds(t *testing.T) {
+	// A zero zone bound means no change, even for an instant before it.
+	start := time.Time{}.Add(-90 * time.Second).In(time.FixedZone("LMT", 16))
+	if got, want := nexts(t, "* * * * *", start, 3), "Sun 0000-12-31 23:59 LMT; Mon 0001-01-01 00:00 LMT; Mon 0001-01-01 00:01 LMT"; got != want {
+		t.Errorf("fixed zone: %s, want %s", got, want)
+	}
+
 	loc := time.FixedZone("LMT", 5*3600+41*60+16)
 	from := time.Date(2026, 9, 28, 10, 7, 50, 0, loc)
 	if got, want := nexts(t, "* * * * *", from, 2), "Mon 2026-09-28 10:08 LMT; Mon 2026-09-28 10:09 LMT"; got != want {

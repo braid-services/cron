@@ -12,11 +12,10 @@
 # equivalent mutants are marked on their line instead: //nomutant:<type>
 # <reason>.
 
-# Next's skips only save steps: with one gone, later(next, m+1m) walks a
-# minute at a time to the same minute.
-23a66691f3450a6f  spec.go Next: no month skipped, every minute of it is walked
-04bc623dd84f2044  spec.go Next: no day skipped, every minute of it is walked
-730926d8ea47162c  spec.go Next: no hour skipped, every minute of it is walked
+# Next's skips only save steps: with one gone, step stays at one minute.
+93b504147612d6aa  spec.go Next: no month skipped, every minute of it is walked
+5704259286cbe914  spec.go Next: no day skipped, every minute of it is walked
+0fad0a95a73e67a0  spec.go Next: no hour skipped, every minute of it is walked
 
 # due's halving only saves steps, and its walk's zero check only guards.
 7e654ab3ae500645  cron.go due: no halving, the walk from lo finds the same latest minute, a Next a minute

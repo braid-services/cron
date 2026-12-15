@@ -41,6 +41,8 @@ func FuzzCron(f *testing.F) {
 		{3, 14, 1, 10},                           // two hangs: Replace
 		{3, 5, 3, 10, 1, 40},                     // five fails, two panics
 		{1, 3, 2, 48, 1, 5, 2, 32, 1, 70},        // an hour back, then put right
+		{4, 1, 1, 3, 2, 48, 5, 1, 2, 32, 1, 1},   // five enabled after a step back
+		{6, 2, 0, 19, 6, 2},                      // two added after its local minute began
 		{1, 3, 2, 32, 1, 3},                      // an hour forward
 		{1, 3, 4, 1, 1, 5, 5, 1, 1, 7},           // five disabled, then enabled between its minutes
 		{3, 12, 1, 0, 6, 0, 1, 4},                // a hanging run outlives its job, to its Timeout
@@ -69,11 +71,12 @@ var fuzzJobs = []struct {
 	overlap  cron.Overlap
 	timeout  time.Duration
 	deadline time.Duration
+	loc      *time.Location
 }{
-	{"every", "* * * * *", cron.Allow, 150*time.Second + 123456789, 0},
-	{"five", "*/5 * * * *", cron.Forbid, 390*time.Second + 123456789, 15 * time.Minute},
-	{"two", "*/2 * * * *", cron.Replace, 0, 0},
-	{"hourly", "7 * * * *", cron.Allow, 90*time.Second + 123456789, 30 * time.Minute},
+	{"every", "* * * * *", cron.Allow, 150*time.Second + 123456789, 0, time.UTC},
+	{"five", "*/5 * * * *", cron.Forbid, 390*time.Second + 123456789, 15 * time.Minute, time.UTC},
+	{"two", "*/2 * * * *", cron.Replace, 0, 0, time.FixedZone("LMT", 16)},
+	{"hourly", "7 * * * *", cron.Allow, 90*time.Second + 123456789, 30 * time.Minute, time.UTC},
 }
 
 // What a job's runs do.
@@ -216,7 +219,7 @@ func (w *cronWorld) sleep(d time.Duration) {
 func (w *cronWorld) job(i, inc int) cron.Job {
 	j := fuzzJobs[i]
 	return cron.Job{
-		Name: j.name, Spec: j.spec, Overlap: j.overlap, Timeout: j.timeout, StartingDeadline: j.deadline,
+		Name: j.name, Spec: j.spec, Location: j.loc, Overlap: j.overlap, Timeout: j.timeout, StartingDeadline: j.deadline,
 		Action: func(p *proc.Process[proto.Message], r cron.Run) error {
 			w.record("start %s %s %d", r.Job, r.Time.UTC().Format(time.DateTime), inc)
 			switch w.modes[i].Load() {
@@ -278,16 +281,16 @@ func (w *cronWorld) start() {
 	w.tab = tab
 
 	now := time.Now()
-	minute := w.clk.now().UTC().Truncate(time.Minute)
+	wall := w.clk.now().UTC()
 	w.m.jobs = nil
 	for i := range fuzzJobs {
-		j := &mjob{i: i, since: minute}
+		j := &mjob{i: i, since: wall}
 		if last, ok := w.m.resume[fuzzJobs[i].name]; ok {
 			j.last, j.since = last, time.Time{}
 		}
 		w.m.jobs = append(w.m.jobs, j)
 	}
-	w.m.checked = minute.Add(-time.Minute)
+	w.m.checked = wall.Truncate(time.Minute).Add(-time.Minute)
 	w.iterate(now)
 	synctest.Wait()
 }
@@ -318,7 +321,10 @@ func (w *cronWorld) restart() {
 func (w *cronWorld) control(op byte, i int) {
 	ctx := w.t.Context()
 	name := fuzzJobs[i].name
-	minute := w.clk.now().UTC().Truncate(time.Minute)
+	since := w.clk.now().UTC()
+	if since.Before(w.m.checked) {
+		since = w.m.checked
+	}
 	k := slices.IndexFunc(w.m.jobs, func(j *mjob) bool { return j.i == i })
 	var err, want error
 	switch op {
@@ -330,7 +336,7 @@ func (w *cronWorld) control(op byte, i int) {
 	case opEnable:
 		err = w.tab.EnableJob(ctx, w.n, name)
 		if k >= 0 && w.m.jobs[k].disabled {
-			w.m.jobs[k].disabled, w.m.jobs[k].since = false, minute
+			w.m.jobs[k].disabled, w.m.jobs[k].since = false, since
 		}
 	default:
 		if k >= 0 {
@@ -338,7 +344,7 @@ func (w *cronWorld) control(op byte, i int) {
 			w.m.jobs = slices.Delete(w.m.jobs, k, k+1)
 		} else {
 			err = w.tab.AddJob(ctx, w.n, w.job(i, w.inc))
-			w.m.jobs = append(w.m.jobs, &mjob{i: i, since: minute})
+			w.m.jobs = append(w.m.jobs, &mjob{i: i, since: since})
 		}
 	}
 	if k < 0 && op != opRemoveOrAdd {
@@ -393,10 +399,13 @@ func (w *cronWorld) tick(now, minute time.Time) {
 			continue
 		}
 		fj := fuzzJobs[j.i]
-		from := later(later(j.last, j.since), minute.Add(-fj.deadline-time.Nanosecond))
+		// In a fixed zone each tick covers the preceding minute, open on the left.
+		from := minute.Add(-fj.deadline - time.Minute).In(fj.loc)
 		var due time.Time
 		for t := w.scheds[j.i].Next(from); !t.IsZero() && !t.After(minute); t = w.scheds[j.i].Next(t) {
-			due = t
+			if t.After(j.last) && t.After(j.since) {
+				due = t.UTC()
+			}
 		}
 		if due.IsZero() {
 			continue
@@ -445,13 +454,6 @@ func (w *cronWorld) tick(now, minute time.Time) {
 	}
 	slices.Sort(last)
 	m.add(now, "state %s", strings.Join(last, ","))
-}
-
-func later(a, b time.Time) time.Time {
-	if a.After(b) {
-		return a
-	}
-	return b
 }
 
 func (m *reckoning) find(name string) *mjob {

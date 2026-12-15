@@ -179,22 +179,14 @@ func (r *reading) walk(from, limit time.Time) time.Time {
 	return time.Time{}
 }
 
-// seenBefore reports whether w's wall minute came at an earlier instant
-// too: one that clocks went back over, within the six hours before.
+// seenBefore checks for an earlier instant displaying the same wall time.
 func seenBefore(w time.Time) bool {
-	_, off := w.Zone()
-	if _, before := w.Add(-6 * time.Hour).Zone(); before == off {
+	start, _ := w.ZoneBounds()
+	if start.IsZero() {
 		return false
 	}
-	for back := 15 * time.Minute; back <= 6*time.Hour; back += 15 * time.Minute {
-		_, o := w.Add(-back).Zone()
-		if o <= off {
-			continue
-		}
-		e := w.Add(-time.Duration(o-off) * time.Second)
-		if _, eo := e.Zone(); eo == o && e.Format("2006-01-02 15:04") == w.Format("2006-01-02 15:04") {
-			return true
-		}
-	}
-	return false
+	_, old := start.Add(-time.Second).Zone()
+	_, off := w.Zone()
+	earlier := w.Add(time.Duration(off-old) * time.Second)
+	return earlier.Before(w) && earlier.Format(time.DateTime) == w.Format(time.DateTime)
 }

@@ -134,9 +134,13 @@ bug minuteLate FuzzCron Runs $cron 's/minute\.Add\(-j\.StartingDeadline\)/minute
 # never runs.
 bug deadlineOverflows - - $cron 's/minute\.Add\(-j\.StartingDeadline\)\.Add\(-time\.Nanosecond\)/minute.Add(-j.StartingDeadline - 2*time.Nanosecond)/'
 # The minute a job is late by is counted on UTC's clock, not its zone's.
-bug utcMinute - - $cron 's/later\(later\(j\.last, j\.since\), minute\.Add\((.*?)\n/later(later(j.last, j.since), now.Add($1\n\t_ = minute\n/'
+bug utcMinute FuzzCron Runs $cron 's/later\(later\(j\.last, j\.since\), minute\.Add\((.*?)\n/later(later(j.last, j.since), now.Add($1\n\t_ = minute\n/'
 # A resumed job runs again the minute its State names.
 bug resumeAgain FuzzCron Runs $cron 's/f\.last, f\.since = t\.AsTime\(\)\.In\(j\.Location\), time\.Time\{\}/f.last, f.since = t.AsTime().In(j.Location).Add(-time.Nanosecond), time.Time{}/'
+# A job added or enabled on a clock stepped back catches up on checked minutes.
+bug reopenMinute FuzzCron Runs $cron 's/now := later\(c\.checked, c\.now\(\)\)/now := c.now()/'
+# Activation rounded down to a UTC minute can predate a local minute.
+bug utcActivation FuzzCron Runs $cron 's/j\.fresh\(now\)/j.fresh(now.Truncate(time.Minute))/g'
 # A clock stepped back runs again what it checked before: a job added
 # meanwhile runs minutes already checked.
 bug stepBack FuzzCron Runs $cron 's/if !now\.Before\(c\.checked\.Add\(time\.Minute\)\) \{/if now.Truncate(time.Minute) != c.checked {/'
@@ -144,7 +148,9 @@ bug stepBack FuzzCron Runs $cron 's/if !now\.Before\(c\.checked\.Add\(time\.Minu
 # checked comes round on it.
 bug uncappedWait FuzzCron Runs $cron 's/d := min\(c\.checked\.Add\(time\.Minute\)\.Sub\(now\), time\.Minute\)/d := c.checked.Add(time.Minute).Sub(now)/'
 # A minute that clocks repeat runs twice.
-bug repeatTwice FuzzNext Next $spec 's/case s\.minute&\(1<<w\.Minute\(\)\) == 0, repeated\(w\):/case s.minute\&(1<<w.Minute()) == 0:/'
+bug repeatTwice FuzzNext Next $spec 's/, repeated\(m\)//'
+# An hour skipped across a clock change misses the first matching minute.
+bug skipChange FuzzNext Next $spec 's/return change/return next/'
 # A day must match both day fields when both are restricted.
 bug bothDays FuzzNext Next $spec 's/\tif s\.domStar \|\| s\.dowStar \{/\tif true {/'
 # 5#2 names the month's third Friday.

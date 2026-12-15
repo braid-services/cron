@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+- A `Child` spec may be reused: each child has its own inspect map and
+  restart state. `Start` and `Child` copy `Resume`; `OnState` gets its own snapshot.
+- `Next` checks the first minute after a clock change and skips the full
+  repeated interval, including rollbacks longer than twelve hours.
+- Adding or enabling a job no longer backfills minutes checked before a
+  clock step back, or a local minute that began before activation.
+- Job names must be valid UTF-8 so they can be saved in `State`.
+
 ## v0.5.0 (2026-12-12)
 
 For braid.services/proc v0.5.0, whose wire is new: a cluster moves to it all

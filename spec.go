@@ -231,40 +231,41 @@ func value(text string, lo, hi int, names map[string]int) (int, error) {
 const maxYears = 41
 
 // Next is the first minute after t that s names, in t's location, or the
-// zero time if no date meets s (as for "0 0 30 2 *"). A minute that is skipped when clocks go forward does not exist, so
-// it never matches; one that repeats when clocks go back matches the first
-// time only.
+// zero time if no date meets s (as for "0 0 30 2 *"). A minute that clocks
+// skip never matches; one they repeat matches the first time only.
 func (s *Schedule) Next(t time.Time) time.Time {
-	loc := t.Location()
-	// The next minute on t's wall clock: Truncate counts minutes from the
-	// zero time, which a zone whose offset is not whole minutes (local mean
-	// time, or a FixedZone of 5:41:16) does not share.
-	m := t.Add(time.Minute - time.Duration(t.Second())*time.Second - time.Duration(t.Nanosecond()))
+	// Offsets need not be whole minutes, so Truncate may miss a wall minute.
+	m := advance(t.Round(0), 1)
 	end := m.AddDate(maxYears, 0, 0)
-	// m is on a whole second, in every zone, as offsets are whole seconds.
 	for m.Before(end) {
-		w := m.In(loc)
-		if sec := w.Second(); sec != 0 {
-			// A change of offset by a part of a minute left m between two
-			// minutes of the wall clock: on to the next one.
-			m = m.Add(time.Minute - time.Duration(sec)*time.Second)
-			continue
-		}
-		var next time.Time // m's next minute, unless a skip goes further
+		hour, minute, sec := m.Clock()
+		dayMinute := hour*60 + minute
+		step := 1
 		switch {
-		case s.month&(1<<int(w.Month())) == 0:
-			next = earliest(time.Date(w.Year(), w.Month()+1, 1, 0, 0, 0, 0, loc)) //nomutant:arithmetic-base a skip that falls short finds the same minute, a minute at a time
-		case !s.dayMatches(w):
-			next = earliest(time.Date(w.Year(), w.Month(), w.Day()+1, 0, 0, 0, 0, loc)) //nomutant:arithmetic-base a skip that falls short finds the same minute, a minute at a time
-		case s.hour&(1<<w.Hour()) == 0:
-			next = earliest(time.Date(w.Year(), w.Month(), w.Day(), w.Hour()+1, 0, 0, 0, loc)) //nomutant:arithmetic-base a skip that falls short finds the same minute, a minute at a time
-		case s.minute&(1<<w.Minute()) == 0, repeated(w):
+		case sec != 0: // a change of offset left m between wall minutes
+		case s.month&(1<<int(m.Month())) == 0:
+			step = (daysIn(m)-m.Day()+1)*24*60 - dayMinute
+		case !s.dayMatches(m):
+			step = 24*60 - dayMinute
+		case s.hour&(1<<hour) == 0:
+			step = 60 - minute
+		case s.minute&(1<<minute) == 0, repeated(m):
 		default:
-			return w
+			return m
 		}
-		m = later(next, m.Add(time.Minute)) // forward, whatever a zone does
+		m = advance(m, step)
 	}
 	return time.Time{}
+}
+
+// advance moves n wall minutes, stopping at a zone change to check it first.
+func advance(t time.Time, n int) time.Time {
+	elapsed := time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
+	next := t.Add(time.Duration(n)*time.Minute - elapsed)
+	if _, change := t.ZoneBounds(); !change.IsZero() && change.After(t) && change.Before(next) {
+		return change
+	}
+	return next
 }
 
 // dayMatches reports whether s names the day of w.
@@ -286,27 +287,13 @@ func daysIn(t time.Time) int {
 	return time.Date(t.Year(), t.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
-// earliest is the first instant that has t's wall-clock time in t's
-// location: t, or, when t falls in the second pass through an hour clocks
-// went back over, the same time on the first pass. time.Date leaves which
-// of the two it returns unspecified.
-func earliest(t time.Time) time.Time {
-	_, now := t.Zone()
-	_, before := t.Add(-12 * time.Hour).Zone()
-	if before > now { //nomutant:conditionals-boundary with before equal to now, e is t
-		if e := t.Add(-time.Duration(before-now) * time.Second); sameWallMinute(e, t) {
-			return e
-		}
+// repeated reports whether t falls in the second pass after a clock rollback.
+func repeated(t time.Time) bool {
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
+		return false
 	}
-	return t
-}
-
-// repeated reports whether t's wall-clock minute already passed once, when
-// clocks went back.
-func repeated(t time.Time) bool { return earliest(t).Before(t) }
-
-func sameWallMinute(a, b time.Time) bool {
-	ay, am, ad := a.Date()
-	by, bm, bd := b.Date()
-	return ay == by && am == bm && ad == bd && a.Hour() == b.Hour() && a.Minute() == b.Minute()
+	_, before := start.Add(-time.Second).Zone()
+	_, now := t.Zone()
+	return t.Sub(start) < time.Duration(before-now)*time.Second
 }

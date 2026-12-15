@@ -1,5 +1,5 @@
-braid.services/actor v0.5.0 h1:wHlAaan9I6Q9f6HKF0l2orhOEOoJHrsXpVqmTdsYaEM=
-braid.services/actor v0.5.0/go.mod h1:nzPha+Q1qsqpnYhCsXKHPQZH3fnBvPo7qzyF9whDk/U=
+braid.services/actor v0.5.1-0.20261215085041-9740503fa54d h1:u3nm3E9OIZD/zx9DNzF2ntEu4R0RTg32tWIqwhtFfdU=
+braid.services/actor v0.5.1-0.20261215085041-9740503fa54d/go.mod h1:nzPha+Q1qsqpnYhCsXKHPQZH3fnBvPo7qzyF9whDk/U=
 braid.services/leader v0.5.0 h1:q31NfZMCe1xjNrSyIMQW/j7FeJ3ziVt/kt20N1zGbC8=
 braid.services/leader v0.5.0/go.mod h1:3DpUeqBAXznSRl+5wyhEDVjjQYben01JX6YwSaftLK0=
 braid.services/proc v0.5.0 h1:0qLdzMt6fH3bH3J3oogTH0dZJ3CZTzBx6IDBG8dMknc=
