@@ -1,6 +1,22 @@
 # Changes
 
-## Unreleased
+## v0.6.0 (2026-12-16)
+
+Requires actor and leader v0.6.0. The `braid.cron.v1` messages and
+`State` format are unchanged. A cron process can resume from a state
+saved by v0.5.0. If a singleton's saved state exceeds 32 KiB, set
+`leader.Spec.MaxMessageSize` on every voter before upgrading. See
+[leader's limits](https://github.com/braid-services/leader/releases/tag/v0.6.0).
+
+Requires [proc v0.6.0](https://github.com/braid-services/proc/releases/tag/v0.6.0).
+Its wire is compatible with v0.5.0, but `proc.Info` now contains a slice.
+Compare individual fields and use `proc.PID` rather than `proc.Info` as a map key.
+
+```sh
+go get braid.services/cron@v0.6.0
+```
+
+### Changed
 
 - A `Child` spec may be reused: each child has its own inspect map and
   restart state. `Start` and `Child` copy `Resume`; `OnState` gets its own snapshot.
