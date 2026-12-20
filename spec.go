@@ -243,7 +243,7 @@ func (s *Schedule) Next(t time.Time) time.Time {
 func advance(t time.Time, n int) time.Time {
 	elapsed := time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
 	next := t.Add(time.Duration(n)*time.Minute - elapsed)
-	if _, change := t.ZoneBounds(); !change.IsZero() && change.After(t) && change.Before(next) {
+	if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(next) {
 		return change
 	}
 	return next

@@ -16,7 +16,8 @@ singleton. It uses only proc's public API.
 go get braid.services/cron
 ```
 
-Go 1.27.1 or later, as for proc.
+Go 1.27.5 or later: before it, `time` misplaces a zone change on the last
+days of some leap years.
 
 **Pre-1.0.** Until 1.0 a minor release may change the API and the wire;
 [CHANGES.md](CHANGES.md) says what changed and how to move, from

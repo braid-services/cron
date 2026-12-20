@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+Requires Go 1.27.5, whose `time` fixes the zone bounds that `Next` relies on
+at the end of some leap years. `Next` itself is unchanged.
+
 ## v0.6.0 (2026-12-16)
 
 Requires actor and leader v0.6.0. The `braid.cron.v1` messages and
