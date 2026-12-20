@@ -110,7 +110,7 @@ func TestNextAcrossClockChanges(t *testing.T) {
 		n    int
 		want string
 	}{
-		// A zone bound at the end of a leap year need not be ahead of us.
+		// Where Go before 1.27.5 gives a zone bound behind us.
 		{"@hourly", time.Date(2040, 12, 31, 12, 30, 0, 0, ny), 1, "Mon 2040-12-31 13:00 EST"},
 		// Chatham skips 02:45 to 03:45. Kwajalein repeats 23 hours.
 		{"45 3 * * *", time.Date(2026, 9, 27, 1, 0, 0, 0, zone(t, "Pacific/Chatham")), 1, "Sun 2026-09-27 03:45 +1345"},
@@ -166,6 +166,9 @@ func TestParseErrors(t *testing.T) {
 		"1,,2 * * * *":    `minute: "" is not a number`,
 		"* * * * * *":     "got 6",
 		"0 0 1 1 * extra": "got 6",
+
+		// Past the largest int, which Atoi gives with its error.
+		"*/99999999999999999999 * * * *": `minute: "*/99999999999999999999": the step must be a positive number`,
 	} {
 		_, err := cron.Parse(spec)
 		if err == nil || !strings.Contains(err.Error(), want) {

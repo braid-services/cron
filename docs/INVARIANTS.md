@@ -158,8 +158,9 @@ whether its job was removed or not; a run whose context ends at its
 - **Enforced by:** `start` sets the deadline by `time.Now`; `expire` and
   `wait` measure it with `time.Until`; `expire` looks at every run
 - **Builds on:** nothing of proc's
-- **Guards:** TestRemoveLeavesRunsGoing, TestTimeout,
-  TestTimeoutAcrossClockSteps, FuzzCron
+- **Guards:** TestARunToldToExitMayTakeItsTime, TestRemoveLeavesRunsGoing,
+  TestRunEndsPastItsDeadline, TestTimeout, TestTimeoutAcrossClockSteps,
+  FuzzCron
 - **FuzzCron:** Ends
 - **Broken on purpose:** `noTimeout`, no `Exit`: TestTimeout,
   TestTimeoutAcrossClockSteps, TestRemoveLeavesRunsGoing,
@@ -167,7 +168,11 @@ whether its job was removed or not; a run whose context ends at its
   deadline measured on the wall clock: TestTimeoutAcrossClockSteps;
   FuzzCron (OnFailure, 2 s). `lostTimeout`, a removed job's runs let be:
   TestRemoveLeavesRunsGoing, TestAJobAddedAgainHasItsRuns; FuzzCron (Ends,
-  3 s).
+  3 s). A run ending by its `Deadline` before it is told to, with no
+  `timeout`: nothing failed, and TestRunEndsPastItsDeadline, given one,
+  fails. `expire` telling a run again and again: nothing failed;
+  TestARunToldToExitMayTakeItsTime, written for it, hangs, as the cron
+  process spins.
 
 ## I07 Every run ends with its cron process
 

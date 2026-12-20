@@ -389,7 +389,9 @@ func TestRunDeadline(t *testing.T) {
 }
 
 // A run that ends past its Deadline, before the cron process could tell it
-// to exit, ends as it says.
+// to exit, ends as it says; one that ends by its Deadline times out all the
+// same.
+// Guards I06.
 func TestRunEndsPastItsDeadline(t *testing.T) {
 	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
 		f := &failures{}
@@ -397,6 +399,10 @@ func TestRunEndsPastItsDeadline(t *testing.T) {
 			{Name: "late", Spec: "8 * * * *", Timeout: 10 * time.Second, OnFailure: f.on, Action: func(*proc.Process[proto.Message], cron.Run) error {
 				time.Sleep(15 * time.Second)
 				return nil
+			}},
+			{Name: "by it", Spec: "8 * * * *", Timeout: 10 * time.Second, OnFailure: f.on, Action: func(_ *proc.Process[proto.Message], r cron.Run) error {
+				time.Sleep(time.Until(r.Deadline))
+				return context.DeadlineExceeded
 			}},
 			// Its OnFailure holds the cron process up from 10:08:05 to 10:08:20.
 			{Name: "holds", Spec: "8 * * * *", OnFailure: func(cron.Run, string) { time.Sleep(15 * time.Second) }, Action: func(*proc.Process[proto.Message], cron.Run) error {
@@ -408,7 +414,30 @@ func TestRunEndsPastItsDeadline(t *testing.T) {
 			t.Fatal(err)
 		}
 		sleepUntil(t, "2026-09-28T10:08:30Z")
-		check(t, "failures", f.String(), "")
+		check(t, "failures", f.String(), "10:08 timeout")
+	})
+}
+
+// The cron process goes on while a run it told to exit takes its time, and
+// does not tell it again.
+// Guards I06.
+func TestARunToldToExitMayTakeItsTime(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		f := &failures{}
+		_, err := cron.Start(n, cron.Spec{Jobs: []cron.Job{
+			{Name: "lingers", Spec: "8 * * * *", Timeout: 10 * time.Second, OnFailure: f.on, Action: func(p *proc.Process[proto.Message], _ cron.Run) error {
+				<-p.Context().Done()
+				time.Sleep(5 * time.Second) // never, were the cron process to spin
+				return nil
+			}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:08:14Z")
+		check(t, "told to exit", f.String(), "")
+		sleepUntil(t, "2026-09-28T10:08:15Z")
+		check(t, "ended", f.String(), "10:08 timeout")
 	})
 }
 
