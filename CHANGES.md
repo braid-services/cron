@@ -1,9 +1,21 @@
 # Changes
 
-## Unreleased
+## v0.7.0 (2026-12-21)
 
 Requires Go 1.27.5, whose `time` fixes the zone bounds that `Next` relies on
 at the end of some leap years. `Next` itself is unchanged.
+
+Requires actor and leader v0.7.0. The `braid.cron.v1` messages and
+`State` format are unchanged. A cron process can resume from a state
+saved by v0.6.0.
+
+Requires [proc v0.7.0](https://github.com/braid-services/proc/releases/tag/v0.7.0).
+`Receive` now reports an exit before queued mail. To finish queued work,
+ask the process to stop with a message rather than calling `Exit`.
+
+```sh
+go get braid.services/cron@v0.7.0
+```
 
 ## v0.6.0 (2026-12-16)
 

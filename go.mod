@@ -3,9 +3,9 @@ module braid.services/cron
 go 1.27.5
 
 require (
-	braid.services/actor v0.6.0
-	braid.services/leader v0.6.0
-	braid.services/proc v0.6.0
+	braid.services/actor v0.7.0
+	braid.services/leader v0.7.0
+	braid.services/proc v0.7.0
 	google.golang.org/protobuf v1.36.12
 )
 
