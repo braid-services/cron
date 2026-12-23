@@ -529,7 +529,7 @@ func (c *cron) start(j *job, due time.Time) bool {
 		}
 	}
 	action := j.Action
-	a, ref, err := c.p.SpawnMonitor[proto.Message](func(p *proc.Process[proto.Message]) error {
+	a, ref, err := c.p.SpawnMonitor(func(p *proc.Process[proto.Message]) error {
 		err := action(p, r)
 		// The run's context got to its Deadline before the cron process
 		// told it to exit: the same end, for the same reason.
