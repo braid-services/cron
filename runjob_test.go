@@ -180,8 +180,8 @@ func TestRunJobIsTheMinutesRun(t *testing.T) {
 }
 
 // With its clock stepped back, or behind the one its State names a run by, a
-// cron process does not run a job in a minute before its last: the State
-// never goes back.
+// cron process does not run a job in a minute before its last, or before it
+// was activated: the State never goes back.
 // Guards I12.
 func TestRunJobAfterClockStep(t *testing.T) {
 	at(t, "2026-09-28T10:07:50Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
@@ -212,7 +212,7 @@ func TestRunJobAfterClockStep(t *testing.T) {
 		run("never ran")
 		run("ahead")
 		synctest.Wait()
-		check(t, "runs", r.String(), "never ran 09:07 UTC; part 10:08 LMT; part 10:08 LMT; ahead 12:00 UTC")
+		check(t, "runs", r.String(), "never ran 10:07 UTC; part 10:08 LMT; part 10:08 LMT; ahead 12:00 UTC")
 		check(t, "states", st.String(), "10:07:44; 10:07:44; 10:07:44; 10:07:44")
 	})
 }
@@ -301,6 +301,7 @@ func TestRunJobAfterClockJump(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		synctest.Wait() // the job is activated before the jump
 		clk.step(5 * time.Hour)
 		sleepUntil(t, "2026-09-28T10:08:30Z") // 15:08 is checked
 		clk.step(-5 * time.Hour)
@@ -366,6 +367,132 @@ func TestRunJobStartsWhatIsOwedFirst(t *testing.T) {
 				check(t, "started", started.String(), tc.started)
 				check(t, "failures", f.String(), tc.failures)
 				check(t, "states", st.String(), tc.states)
+			})
+		})
+	}
+}
+
+// A run asked for in a minute the process has yet to check stands for the
+// schedule's of that minute, and for those missed before: one run starts, for
+// any Overlap. The process checks its other jobs next.
+// Guards I12.
+func TestRunJobStandsForTheMinutesRun(t *testing.T) {
+	for _, overlap := range []cron.Overlap{cron.Allow, cron.Forbid, cron.Replace} {
+		t.Run(overlap.String(), func(t *testing.T) {
+			at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+				clk := &clock{}
+				r, f, st := &runs{}, &failures{}, &states{}
+				c, err := cron.Start(n, cron.WithClock(cron.Spec{
+					Jobs: []cron.Job{
+						{Name: "job", Spec: "* * * * *", StartingDeadline: time.Hour, Overlap: overlap, Action: r.action(), OnFailure: f.on},
+						{Name: "other", Spec: "* * * * *", Action: r.action()},
+					},
+					OnState: st.on("job"),
+				}, clk.now))
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				clk.step(3 * time.Minute) // the process has yet to read it
+				if err := c.RunJob(t.Context(), n, "job"); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				check(t, "runs", r.String(), "job 10:10 UTC; other 10:10 UTC")
+				check(t, "failures", f.String(), "")
+				check(t, "states", st.String(), "10:10:00; 10:10:00")
+				sleepUntil(t, "2026-09-28T10:08:30Z") // 10:11:30 on the stepped clock
+				check(t, "then", r.String(), "job 10:10 UTC; other 10:10 UTC; job 10:11 UTC; other 10:11 UTC")
+			})
+		})
+	}
+}
+
+// A disabled job owes nothing: RunJob starts the run asked for alone. Nor
+// does it start one of a minute checked before the clock stepped back.
+// Guards I03, I12.
+func TestRunJobStartsNothingNotOwed(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		clk := &clock{}
+		r := &runs{}
+		job := cron.Job{Name: "checked", Spec: "0 * * * *", StartingDeadline: 30 * time.Minute, Action: r.action()}
+		disabled := job
+		disabled.Name, disabled.Disabled = "disabled", true
+		c, err := cron.Start(n, cron.WithClock(cron.Spec{Jobs: []cron.Job{job, disabled}}, clk.now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		clk.step(3*time.Hour + 10*time.Minute) // 13:17:30, which the process has yet to read
+		if err := c.RunJob(t.Context(), n, "disabled"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		check(t, "disabled", r.String(), "checked 13:00 UTC; disabled 13:17 UTC")
+		clk.step(5*time.Hour + 30*time.Minute)  // 18:47:30
+		sleepUntil(t, "2026-09-28T10:08:30Z")   // 18:48 is checked, too late for 18:00
+		clk.step(-3*time.Hour - 30*time.Minute) // 15:18:30
+		if err := c.RunJob(t.Context(), n, "checked"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		check(t, "checked", r.String(), "checked 13:00 UTC; disabled 13:17 UTC; checked 15:18 UTC")
+	})
+}
+
+// A run asked for on a clock stepped back behind its job's activation is of
+// the minute the job was activated in: a successor resumed from the State owes
+// none from before, whether the job is new or was removed and added again.
+// Guards I02, I12.
+func TestRunJobNotBeforeActivation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec    string
+		readd   bool
+		started string
+	}{
+		"new":         {"0 * * * *", false, "job 10:09 UTC"},
+		"added again": {"8 * * * *", true, "job 10:08 UTC; job 10:09 UTC"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := "2026-09-28T10:09:30Z"
+			if tc.readd {
+				start = "2026-09-28T10:07:30Z"
+			}
+			at(t, start, func(t *testing.T, n *proc.Node, _ *logBuf) {
+				clk := &clock{}
+				r := &runs{}
+				var last *cronv1.State
+				job := cron.Job{Name: "job", Spec: tc.spec, StartingDeadline: 2 * time.Hour, Action: r.action()}
+				spec := cron.Spec{Jobs: []cron.Job{job}, OnState: func(s *cronv1.State) { last = s }}
+				c, err := cron.Start(n, cron.WithClock(spec, clk.now))
+				if err != nil {
+					t.Fatal(err)
+				}
+				sleepUntil(t, "2026-09-28T10:09:40Z")
+				clk.step(-time.Hour)
+				if tc.readd {
+					if err := c.RemoveJob(t.Context(), n, "job"); err != nil {
+						t.Fatal(err)
+					}
+					if err := c.AddJob(t.Context(), n, job); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := c.RunJob(t.Context(), n, "job"); err != nil {
+					t.Fatal(err)
+				}
+				clk.step(time.Hour)
+				sleepUntil(t, "2026-09-28T10:12:30Z")
+				if err := n.Exit(t.Context(), c.Addr().PID(), "restart"); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				spec.Resume = last
+				if _, err := cron.Start(n, cron.WithClock(spec, clk.now)); err != nil {
+					t.Fatal(err)
+				}
+				sleepUntil(t, "2026-09-28T10:14:30Z")
+				check(t, "runs", r.String(), tc.started)
 			})
 		})
 	}

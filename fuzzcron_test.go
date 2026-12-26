@@ -68,6 +68,10 @@ func FuzzCron(f *testing.F) {
 		{1, 3, 2, 14, 8, 1, 8, 2, 8, 0, 1, 3},    // five, two and every run before their late ones started
 		{3, 13, 1, 3, 2, 14, 8, 1, 1, 3},         // five run as its late one hangs: Forbid refuses it
 		{2, 2, 8, 2, 3, 6, 2, 2, 8, 2},           // two run as its late one starts and ends: Replace, or not
+		{2, 48, 8, 3, 2, 32, 7, 0, 1, 3},         // hourly run an hour before it was added, then a restart
+		{4, 3, 2, 32, 2, 3, 8, 3, 5, 3, 1, 1},    // hourly run while disabled, its late one not owed
+		// hourly run on a clock 10 hours back, 17 minutes past one of its minutes
+		{1, 60, 2, 47, 2, 14, 2, 14, 1, 0, 2, 57, 2, 30, 8, 3, 1, 1},
 	} {
 		f.Add(seed)
 	}
@@ -379,8 +383,8 @@ func (w *cronWorld) control(op byte, i int) {
 }
 
 // runJob asks for a run of job i, which is that of the minute the wall clock
-// is in, by the job's clock, or of its last run if that is later. What the
-// process has yet to start by then starts first.
+// is in, by the job's clock, or that of its last run or its activation if one
+// is later. One the job owes from before that minute starts first.
 func (w *cronWorld) runJob(i int) {
 	name, now := fuzzJobs[i].name, time.Now()
 	err := w.tab.RunJob(w.t.Context(), w.n, name)
@@ -388,14 +392,15 @@ func (w *cronWorld) runJob(i int) {
 	want := cron.ErrNoJob
 	if j := w.m.find(name); j != nil {
 		wall := w.clk.now().UTC()
-		if !wall.Before(w.m.checked.Add(time.Minute)) {
-			w.tick(now, wall.Truncate(time.Minute))
+		due := localMinute(i, wall)
+		if !j.disabled && !wall.Before(w.m.checked.Add(time.Minute)) {
+			if t := w.owed(j, wall.Truncate(time.Minute)); !t.IsZero() && t.Before(due) {
+				w.launch(now, j, t)
+				j.last = t
+				w.m.report(now)
+			}
 		}
-		l := wall.In(fuzzJobs[i].loc)
-		due := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), 0, 0, l.Location()).UTC()
-		if due.Before(j.last) {
-			due = j.last
-		}
+		due = slices.MaxFunc([]time.Time{due, j.last, localMinute(i, j.since)}, time.Time.Compare)
 		want = cron.ErrRunning
 		if w.launch(now, j, due) {
 			want, j.last = nil, due
@@ -456,15 +461,7 @@ func (w *cronWorld) tick(now, minute time.Time) {
 		if j.disabled {
 			continue
 		}
-		fj := fuzzJobs[j.i]
-		// In a fixed zone each tick covers the preceding minute, open on the left.
-		from := minute.Add(-fj.deadline - time.Minute).In(fj.loc)
-		var due time.Time
-		for t := w.scheds[j.i].Next(from); !t.IsZero() && !t.After(minute); t = w.scheds[j.i].Next(t) {
-			if t.After(j.last) && t.After(j.since) {
-				due = t.UTC()
-			}
-		}
+		due := w.owed(j, minute)
 		if due.IsZero() {
 			continue
 		}
@@ -475,6 +472,26 @@ func (w *cronWorld) tick(now, minute time.Time) {
 	if started {
 		m.report(now)
 	}
+}
+
+// owed is the run j owes at minute, zero for none.
+func (w *cronWorld) owed(j *mjob, minute time.Time) time.Time {
+	fj := fuzzJobs[j.i]
+	// In a fixed zone each tick covers the preceding minute, open on the left.
+	from := minute.Add(-fj.deadline - time.Minute).In(fj.loc)
+	var due time.Time
+	for t := w.scheds[j.i].Next(from); !t.IsZero() && !t.After(minute); t = w.scheds[j.i].Next(t) {
+		if t.After(j.last) && t.After(j.since) {
+			due = t.UTC()
+		}
+	}
+	return due
+}
+
+// localMinute is the minute t is in on job i's clock.
+func localMinute(i int, t time.Time) time.Time {
+	l := t.In(fuzzJobs[i].loc)
+	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), 0, 0, l.Location()).UTC()
 }
 
 // launch starts j's run due at due, unless Forbid keeps it from starting.

@@ -126,19 +126,29 @@ process starts it as it starts the schedule's: `start` is the same for both.
   an effect more.
 - **It is the job's last run.** `State` names its minute, so a successor does
   not start the schedule's run of that minute again, nor does the process
-  itself, if that run has yet to start, as in a zone whose minutes start
-  apart from UTC's.
+  itself, if that run has yet to start: the call may be taken before the
+  minute is checked, or before the schedule's run of it is due, in a zone
+  whose minutes start apart from UTC's.
 - **It takes no other run's place.** A missed run starts only if none came
   due since, so one still owed would be lost to it: with the host suspended
-  or the clock stepped forward, the call may be taken before the minute is
-  checked. So what is due by then starts first, and a job with `Forbid`
-  answers `ErrRunning`: the run asked for would overlap it.
-- **It is never of a minute before the job's last run.** By a clock stepped
-  back it would be, and the `State` would go back: `Time` is then the last
-  run's. The last minute checked is no such bound: after a clock that jumped
-  ahead is put right, that minute is yet to come. A run of it would be one
-  the job never had, and a successor would start none of the schedule's
-  until then.
+  or the clock stepped forward, the minutes between are yet to be checked. So
+  the job's latest run owed starts first, if it is of a minute before this
+  one, and a job with `Forbid` answers `ErrRunning`: the run asked for would
+  overlap it. If the schedule names this minute, the run asked for is the one
+  it owes, for the ones missed before too, as the schedule starts one however
+  many were missed. Other jobs are not looked at: their runs start as the
+  process checks the minute, next.
+- **It is never of a minute before the job's last run, or its activation.**
+  By a clock stepped back it would be. The `State` would then go back, or
+  name a job that has not run by a minute before it was added or enabled,
+  and a successor would owe it what came between. `Time` is then the later
+  of the two, an activation counted, as for the schedule, no earlier than
+  the last minute checked by then. For a job active before, that minute is
+  no bound: after a clock that jumped ahead is put right, it is yet to come.
+  A run of it would be one the job never had, and a successor would start
+  none of the schedule's until then. A job activated while the clock is
+  ahead is held until that minute all the same: its schedule owes none
+  before, and a run asked for is of it.
 - **A disabled job runs.** `Disabled` is about the schedule, and the request
   is explicit. A job with no schedule, run on demand only, is one that is
   disabled.
@@ -159,11 +169,9 @@ A job added or enabled owes nothing from before: its runs are due from the
 next local minute after both the change and the last tick. A restart
 starts again from its `Spec`'s jobs, resumed from the last `State`: what
 was added, removed, enabled or disabled since is as the `Spec` has it. A
-job added again is a new one, and the `State` does not name what ran under
-its name before: a process restarted on a clock stepped back may start one
-of those minutes again, and so may one restarted once that clock is put
-right, within the `StartingDeadline`, if `RunJob` ran the new job while it
-was back.
+job added again is a new one, and until it runs the `State` does not name
+what ran under its name before: a process restarted on a clock stepped
+back may start one of those minutes again.
 
 `actor.ChildInstance` binds the resume state and inspect function to one
 supervised child across its restarts. Two children built from the same

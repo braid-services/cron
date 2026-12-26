@@ -200,11 +200,12 @@ run of the job goes, and a run of the schedule due while this one goes is
 skipped, so an action needs no lock of its own to run on a schedule and on
 demand. A disabled job runs too, and stays disabled. The run's `Time` is
 the minute it starts in, on the job's clock, and never one before the
-job's last run; it counts as the run of that minute: a run of the schedule
-in the same minute has the same `Time`, or, if it has yet to start, does
-not. So an effect keyed on `Run.Time` happens once a minute at most,
-however often the job is asked for. A missed run that the job still owes,
-by its `StartingDeadline`, starts first, and with `Forbid` it is then the
+job's last run, or before it was added or enabled; it counts as the run of
+that minute: a run of the schedule in the same minute has the same `Time`,
+or, if it has yet to start, does not. So an effect keyed on `Run.Time`
+happens once a minute at most, however often the job is asked for. The
+latest missed run that the job still owes, by its `StartingDeadline`,
+starts first if it is of a minute before, and with `Forbid` it is then the
 run that goes.
 
 Changes last as long as the cron process. One its supervisor restarts, or
@@ -248,8 +249,9 @@ A console cannot add a job: `AddJob` alone hands its Go functions over.
   than `normal`, with that reason.
 - `RunJob` starts a run at once, a disabled job's too, unless `Forbid` keeps
   it from starting. It is the job's run of the minute it is on the job's
-  clock, or of its last run's if that is later, and takes the place of none
-  that was owed before.
+  clock, or of its last run's or its activation's if that is later: it stands
+  for the schedule's of that minute, and takes the place of no other that is
+  owed.
 - `State` says, for each job, the last minute a run of it came due:
   started, by the schedule or `RunJob`, or skipped by `Forbid`.
 - The cron process waits on nothing but its mailbox and the clock.

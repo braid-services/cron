@@ -271,12 +271,13 @@ func (c Crontab) DisableJob(ctx context.Context, from proc.Caller, name string) 
 // OnFailure hears. With Overlap Forbid it is ErrRunning, and no run, while
 // the job's previous run goes. A disabled job runs too, and stays disabled.
 //
-// The run's Time is the current minute on the job's clock, or that of the
-// job's last run if the clock has stepped back behind it. It counts as the
-// run of that minute, in the State too: a scheduled one still to start in
-// it does not. One that has started has the same Time. A run missed that the
-// job still owes, by its StartingDeadline, starts first: with Overlap Forbid,
-// RunJob is then ErrRunning.
+// The run's Time is the current minute on the job's clock, or a later one if
+// that clock has stepped back: the minute of the job's last run, or the one
+// after which its schedule runs it since it was added or enabled. It counts
+// as the run of that minute, in the State too: a scheduled one still to start
+// in it does not, and one that has started has the same Time. The latest run
+// the job still owes, by its StartingDeadline, starts first if it is of a
+// minute before: with Overlap Forbid, RunJob is then ErrRunning.
 //
 // A RunJob that fails with its ctx may have started the run, as any call that
 // ends so may have been handled.
@@ -471,7 +472,8 @@ func (c *cron) loop() error {
 	for {
 		c.expire()
 		now := c.now()
-		if c.check(now) {
+		if c.overdue(now) {
+			c.tick(now.Truncate(time.Minute))
 			continue
 		}
 		m, err := c.p.ReceiveTimeout(c.wait(now))
@@ -526,44 +528,43 @@ func (c *cron) going(name string) iter.Seq[*run] {
 	}
 }
 
-// check starts what is due by the minute now is in, and reports whether that
-// minute was yet to be checked.
-func (c *cron) check(now time.Time) bool {
-	if now.Before(c.checked.Add(time.Minute)) {
-		return false
-	}
-	c.tick(now.Truncate(time.Minute))
-	return true
+// overdue reports whether the minute now is in is yet to be checked.
+func (c *cron) overdue(now time.Time) bool {
+	return !now.Before(c.checked.Add(time.Minute))
 }
 
-// tick starts the runs due by now, a minute. One that Overlap Forbid skips
-// came due all the same; one that cannot start, as when the node stops, did
-// not: a successor may start it late.
+// tick starts the runs due by now, a minute.
 func (c *cron) tick(now time.Time) {
 	came := false
 	for _, j := range c.jobs {
 		if j.Disabled {
 			continue
 		}
-		due, ok := j.due(now)
-		if !ok {
-			continue
-		}
-		r := j.at(due)
-		switch err := c.start(j, r); {
-		case err == nil:
+		if due, ok := j.due(now); ok && c.launch(j, due) {
 			came = true
-		case errors.Is(err, ErrRunning):
-			c.p.Log().Info("cron: skipped a run, the previous one still goes", "job", j.Name, "due", due)
-			j.last, came = due, true
-		default:
-			c.failed(j, r, err.Error())
 		}
 	}
 	c.checked = now
 	if came {
 		c.report(c.state())
 	}
+}
+
+// launch starts j's run of the schedule due at due, and reports whether it
+// came due. One that Overlap Forbid skips did all the same; one that cannot
+// start, as when the node stops, did not: a successor may start it late.
+func (c *cron) launch(j *job, due time.Time) bool {
+	r := j.at(due)
+	switch err := c.start(j, r); {
+	case err == nil:
+	case errors.Is(err, ErrRunning):
+		c.p.Log().Info("cron: skipped a run, the previous one still goes", "job", j.Name, "due", due)
+		j.last = due
+	default:
+		c.failed(j, r, err.Error())
+		return false
+	}
+	return true
 }
 
 // start starts r, j's run, which is then j's last. With Overlap Forbid it is
@@ -671,12 +672,17 @@ func (c *cron) control(m proc.Msg[*cronv1.Control]) error {
 		if j == nil {
 			return ErrNoJob
 		}
-		// A run missed and still owed starts first: this one would be the
-		// job's last, and it would not.
-		c.check(now)
-		// Its last run may be of a later minute, by a State's clock or by this
-		// one before it stepped back.
-		if err := c.start(j, j.at(later(j.last, j.minute(now)))); err != nil {
+		minute := j.minute(now)
+		// A run owed from before this minute starts first, as this one is the
+		// job's last then. One due in it does not: this one stands for it.
+		if c.overdue(now) && !j.Disabled {
+			if due, ok := j.due(now.Truncate(time.Minute)); ok && due.Before(minute) && c.launch(j, due) {
+				c.report(c.state())
+			}
+		}
+		// A clock stepped back may be behind the job's last run, or behind its
+		// activation, before which it owes nothing.
+		if err := c.start(j, j.at(later(minute, later(j.last, j.minute(j.since))))); err != nil {
 			return err
 		}
 		c.report(c.state())

@@ -143,7 +143,7 @@ bug reopenMinute FuzzCron Runs $cron 's/since := later\(c\.checked, now\)/since 
 bug utcActivation FuzzCron Runs $cron 's/j\.fresh\((now|since)\)/j.fresh($1.Truncate(time.Minute))/g'
 # A clock stepped back runs again what it checked before: a job added
 # meanwhile runs minutes already checked.
-bug stepBack FuzzCron Runs $cron 's/if now\.Before\(c\.checked\.Add\(time\.Minute\)\) \{/if now.Truncate(time.Minute) == c.checked {/'
+bug stepBack FuzzCron Runs $cron 's/return !now\.Before\(c\.checked\.Add\(time\.Minute\)\)/return now.Truncate(time.Minute) != c.checked/'
 # A clock stepped back and put right is read again only when the minute
 # checked comes round on it.
 bug uncappedWait FuzzCron Runs $cron 's/d := min\(c\.checked\.Add\(time\.Minute\)\.Sub\(now\), time\.Minute\)/d := c.checked.Add(time.Minute).Sub(now)/'
@@ -169,7 +169,7 @@ bug wallTimeout FuzzCron 'Ends|OnFailure' $cron 's/time\.Until\(r\.deadline\)/r.
 bug lostTimeout FuzzCron 'Ends|OnFailure' $cron 's/(\tfor _, r := range c\.runs \{\n)(\t\tif !r\.deadline\.IsZero\(\) && time\.Until\(r\.deadline\) <= 0 \{)/$1\t\tif c.find(r.r.Job) == nil {\n\t\t\tr.deadline = time.Time{}\n\t\t}\n$2/'
 # Forbid's skipped run does not count as come due: the State leaves it
 # out, and the run starts late once the previous one ends.
-bug forbidForgets FuzzCron 'State|Runs' $cron 's/(c\.p\.Log\(\)\.Info\("cron: skipped a run[^\n]*\n)\t\t\tj\.last, came = due, true\n/$1\t\t\tcame = true\n/'
+bug forbidForgets FuzzCron 'State|Runs' $cron 's/(c\.p\.Log\(\)\.Info\("cron: skipped a run[^\n]*\n)\t\tj\.last = due\n/$1/'
 # A run that ends normally is reported a failure.
 bug failsNormal FuzzCron OnFailure $cron 's/\tcase d\.Reason == proc\.ReasonNormal:\n\t\tj\.failure = ""\n//'
 # A run is not linked to the cron process, and outlives it.
@@ -183,22 +183,32 @@ bug addAnywhere - - $cron 's/\t\tif !c\.local\(m\.From\) \{/\t\tif false {/'
 # Disabling a job there is not succeeds.
 bug disableNothing FuzzCron Control $cron 's/(\t\tj := c\.find\(op\.Disable\)\n\t\tif j == nil \{\n\t\t\treturn )ErrNoJob/${1}nil/'
 # A run that cannot start counts as come due, and no successor starts it.
-bug spawnFailCounts - - $cron 's/(\t\t\tc\.failed\(j, r, err\.Error\(\)\)\n)/$1\t\t\tj.last, came = due, true\n/'
+bug spawnFailCounts - - $cron 's/(\t\tc\.failed\(j, r, err\.Error\(\)\)\n)\t\treturn false\n/$1\t\tj.last = due\n/'
 # RunJob's run is not its job's last.
-bug runForgotten FuzzCron 'State|Runs' $cron 's/(\t\tif err := c\.start\(j, j\.at\(later\(j\.last)/\t\tlast := j.last\n$1/; s/(\t\tif err := c\.start\(j, j\.at\(later\([^\n]*\n\t\t\treturn err\n\t\t\}\n)/$1\t\tj.last = last\n/'
+bug runForgotten FuzzCron 'State|Runs' $cron 's/(\t\tif err := c\.start\(j, j\.at\(later\()/\t\tlast := j.last\n$1/; s/(\t\tif err := c\.start\(j, j\.at\(later\([^\n]*\n\t\t\treturn err\n\t\t\}\n)/$1\t\tj.last = last\n/'
 # The State does not tell of RunJob's run until another comes due.
 bug runUnreported FuzzCron State $cron 's/(\t\tif err := c\.start\(j, j\.at\(later\([^\n]*\n\t\t\treturn err\n\t\t\}\n)\t\tc\.report\(c\.state\(\)\)\n/$1/'
 # RunJob runs a job in a minute before its last run's, and the State goes
 # back.
-bug runGoesBack FuzzCron 'Runs|State' $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(j.minute(now))/'
+bug runGoesBack FuzzCron 'Runs|State' $cron 's/later\(minute, later\(j\.last, (j\.minute\(j\.since\))\)\)/later(minute, $1)/'
 # RunJob's run is of UTC's minute, not the job's, and the schedule's of the
 # same minute starts as well.
-bug runInUTCMinute FuzzCron Runs $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(later(j.last, now.Truncate(time.Minute)))/'
+bug runInUTCMinute FuzzCron Runs $cron 's/minute := j\.minute\(now\)\n\t\t\/\//minute := now.Truncate(time.Minute)\n\t\t\/\//'
 # RunJob's run is of the last minute checked, one yet to come once a clock
 # that jumped ahead is put right.
-bug runInCheckedMinute FuzzCron 'Runs|State' $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(later(j.last, j.minute(since)))/'
+bug runInCheckedMinute FuzzCron 'Runs|State' $cron 's/minute := j\.minute\(now\)\n\t\t\/\//minute := j.minute(since)\n\t\t\/\//'
+# RunJob runs a job in a minute before it was activated, and a successor
+# owes what came between.
+bug runBeforeActivation FuzzCron 'Runs|State' $cron 's/later\(minute, later\(j\.last, j\.minute\(j\.since\)\)\)/later(minute, j.last)/'
 # RunJob's run takes the place of one missed that the job still owes.
-bug runTakesPlace FuzzCron 'Runs|State|Control' $cron 's/\t\tc\.check\(now\)\n//'
+bug runTakesPlace FuzzCron 'Runs|State|Control' $cron 's/if c\.overdue\(now\) && !j\.Disabled \{/if false {/'
+# RunJob starts the schedule's run of the minute as well as its own.
+bug runBesideDue FuzzCron 'Runs|State|Control|OnFailure' $cron 's/ && due\.Before\(minute\)//'
+# RunJob starts a run that a disabled job missed.
+bug disabledOwes FuzzCron 'Runs|State' $cron 's/if c\.overdue\(now\) && !j\.Disabled \{/if c.overdue(now) {/'
+# RunJob starts a run missed in a minute checked before the clock stepped
+# back.
+bug runReopens FuzzCron 'Runs|State' $cron 's/if c\.overdue\(now\) && !j\.Disabled \{/if !j.Disabled {/'
 # RunJob does not run a disabled job.
 bug runNotDisabled FuzzCron Control $cron 's/(\t\tj := c\.find\(op\.Run\)\n\t\tif j == nil) \{/$1 || j.Disabled {/'
 # A run that Forbid refuses RunJob counts as come due.

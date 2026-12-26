@@ -9,9 +9,10 @@
   starts, needs no way around the cron process, and no lock of its own beside
   `Forbid`. It is `ErrNoJob` for a job there is not, and the new `ErrRunning`
   for one with `Forbid` whose previous run goes. A disabled job runs too. The
-  run's `Time` is the minute it starts in, or its job's last run's on a clock
-  stepped back behind that, and the `State` names it. A missed run that the
-  job still owes starts first. See [Changing jobs](README.md#changing-jobs).
+  run's `Time` is the minute it starts in, though on a clock stepped back none
+  before the job's last run or its activation, and the `State` names it. It
+  stands for the schedule's run of that minute; one missed before, and still
+  owed, starts first. See [Changing jobs](README.md#changing-jobs).
 - `braid.cron.v1.Control` has `run`, the call `RunJob` makes. A cron process
   of v0.7.0 or before answers it with the error `cron: a Control without an
   op`, and runs nothing. All else is as it was: nodes of both releases share
