@@ -64,6 +64,10 @@ func FuzzCron(f *testing.F) {
 		{0, 19, 8, 2, 2, 48, 8, 2, 8, 0, 7, 0},   // two and every run after an hour back, then a restart
 		{1, 59, 2, 32, 2, 15, 2, 12, 8, 3, 1, 1}, // hourly run as its late one is owed
 		{7, 0, 8, 1, 3, 13, 8, 1, 7, 0, 8, 1},    // five run in each incarnation, one ended by a restart
+		{2, 32, 1, 0, 2, 48, 8, 3, 7, 0, 1, 70},  // hourly run once an hour's jump is put right, then a restart
+		{1, 3, 2, 14, 8, 1, 8, 2, 8, 0, 1, 3},    // five, two and every run before their late ones started
+		{3, 13, 1, 3, 2, 14, 8, 1, 1, 3},         // five run as its late one hangs: Forbid refuses it
+		{2, 2, 8, 2, 3, 6, 2, 2, 8, 2},           // two run as its late one starts and ends: Replace, or not
 	} {
 		f.Add(seed)
 	}
@@ -266,6 +270,13 @@ func (w *cronWorld) record(format string, args ...any) {
 	w.seen = append(w.seen, event{time.Since(fuzzStart), fmt.Sprintf(format, args...)})
 }
 
+// saw reports whether the cron process did this at now.
+func (w *cronWorld) saw(now time.Time, format string, args ...any) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Contains(w.seen, event{now.Sub(fuzzStart), fmt.Sprintf(format, args...)})
+}
+
 // start starts a cron process, of the next incarnation, from the last
 // State, as a supervisor restarts one.
 func (w *cronWorld) start() {
@@ -368,15 +379,17 @@ func (w *cronWorld) control(op byte, i int) {
 }
 
 // runJob asks for a run of job i, which is that of the minute the wall clock
-// is in, by the job's clock, or of a later one checked or run before.
+// is in, by the job's clock, or of its last run if that is later. What the
+// process has yet to start by then starts first.
 func (w *cronWorld) runJob(i int) {
 	name, now := fuzzJobs[i].name, time.Now()
 	err := w.tab.RunJob(w.t.Context(), w.n, name)
+	synctest.Wait() // for launch, which asks what was seen
 	want := cron.ErrNoJob
 	if j := w.m.find(name); j != nil {
-		wall := w.clk.now()
-		if wall.Before(w.m.checked) {
-			wall = w.m.checked
+		wall := w.clk.now().UTC()
+		if !wall.Before(w.m.checked.Add(time.Minute)) {
+			w.tick(now, wall.Truncate(time.Minute))
 		}
 		l := wall.In(fuzzJobs[i].loc)
 		due := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), 0, 0, l.Location()).UTC()
@@ -473,7 +486,9 @@ func (w *cronWorld) launch(now time.Time, j *mjob, due time.Time) bool {
 	}
 	if fj.overlap == cron.Replace {
 		for _, r := range prev {
-			if r.ending == "" {
+			// A late run that RunJob had start first may end by itself before
+			// it is told to, in the same instant: either is as promised.
+			if r.ending == "" || w.saw(now, "fail %s %s %s", fj.name, r.due.Format(time.DateTime), cron.ReasonReplaced) {
 				r.ending = cron.ReasonReplaced
 			}
 		}

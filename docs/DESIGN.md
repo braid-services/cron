@@ -63,10 +63,10 @@ to exit when its `Timeout` has passed, whichever way the wall clock
 stepped meanwhile.
 
 The process remembers the last minute it checked. A clock stepped back
-runs nothing until it is past that minute again, so no minute runs twice,
-not even for a job added meanwhile. A wait is a minute at most, so that a
-clock stepped back and put right is read again within a minute, not when
-the minute checked comes round on it.
+starts nothing on a schedule until it is past that minute again, so no
+minute runs twice, not even for a job added meanwhile. A wait is a minute
+at most, so that a clock stepped back and put right is read again within a
+minute, not when the minute checked comes round on it.
 
 ## Missed runs, and resuming
 
@@ -126,12 +126,19 @@ process starts it as it starts the schedule's: `start` is the same for both.
   an effect more.
 - **It is the job's last run.** `State` names its minute, so a successor does
   not start the schedule's run of that minute again, nor does the process
-  itself, if that run has yet to start: on a clock stepped forward, or in a
-  zone whose minutes start apart from UTC's. A run missed before it is not
-  caught up any more, as a missed run starts only if none came due since. By
-  a clock stepped back the minute would be one before the last run, and the
-  `State` would go back: `Time` is then the last minute checked, or the last
-  run's if that is later.
+  itself, if that run has yet to start, as in a zone whose minutes start
+  apart from UTC's.
+- **It takes no other run's place.** A missed run starts only if none came
+  due since, so one still owed would be lost to it: with the host suspended
+  or the clock stepped forward, the call may be taken before the minute is
+  checked. So what is due by then starts first, and a job with `Forbid`
+  answers `ErrRunning`: the run asked for would overlap it.
+- **It is never of a minute before the job's last run.** By a clock stepped
+  back it would be, and the `State` would go back: `Time` is then the last
+  run's. The last minute checked is no such bound: after a clock that jumped
+  ahead is put right, that minute is yet to come. A run of it would be one
+  the job never had, and a successor would start none of the schedule's
+  until then.
 - **A disabled job runs.** `Disabled` is about the schedule, and the request
   is explicit. A job with no schedule, run on demand only, is one that is
   disabled.
@@ -148,10 +155,15 @@ So it works from the cron process's node alone, this incarnation of it: an
 `add` from anywhere else is refused, and one that names an id `AddJob` did
 not hand over finds no job.
 
-A job added or enabled owes nothing from before: its runs are due from
-the next local minute after both the change and the last tick. A restart
-starts again from its `Spec`'s jobs, resumed from the last `State`: what was
-added, removed, enabled or disabled since is as the `Spec` has it.
+A job added or enabled owes nothing from before: its runs are due from the
+next local minute after both the change and the last tick. A restart
+starts again from its `Spec`'s jobs, resumed from the last `State`: what
+was added, removed, enabled or disabled since is as the `Spec` has it. A
+job added again is a new one, and the `State` does not name what ran under
+its name before: a process restarted on a clock stepped back may start one
+of those minutes again, and so may one restarted once that clock is put
+right, within the `StartingDeadline`, if `RunJob` ran the new job while it
+was back.
 
 `actor.ChildInstance` binds the resume state and inspect function to one
 supervised child across its restarts. Two children built from the same

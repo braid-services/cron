@@ -191,7 +191,7 @@ func TestRunJobAfterClockStep(t *testing.T) {
 		c, err := cron.Start(n, cron.WithClock(cron.Spec{
 			Jobs: []cron.Job{
 				{Name: "part", Spec: "@daily", Location: time.FixedZone("LMT", 16), Action: r.action()},
-				{Name: "checked", Spec: "@daily", Action: r.action()},
+				{Name: "never ran", Spec: "@daily", Action: r.action()},
 				{Name: "ahead", Spec: "@daily", Action: r.action()},
 			},
 			Resume:  &cronv1.State{LastRun: map[string]*timestamppb.Timestamp{"ahead": last}},
@@ -208,12 +208,11 @@ func TestRunJobAfterClockStep(t *testing.T) {
 		}
 		run("part")
 		clk.step(-time.Hour)
-		// part's last run is of a minute later than the last checked, 10:07 UTC's.
 		run("part")
-		run("checked")
+		run("never ran")
 		run("ahead")
 		synctest.Wait()
-		check(t, "runs", r.String(), "checked 10:07 UTC; part 10:08 LMT; part 10:08 LMT; ahead 12:00 UTC")
+		check(t, "runs", r.String(), "never ran 09:07 UTC; part 10:08 LMT; part 10:08 LMT; ahead 12:00 UTC")
 		check(t, "states", st.String(), "10:07:44; 10:07:44; 10:07:44; 10:07:44")
 	})
 }
@@ -282,4 +281,92 @@ func TestRunJobFromAnotherNode(t *testing.T) {
 		synctest.Wait()
 		check(t, "started", started.String(), "sync 10:07 UTC")
 	})
+}
+
+// A clock that jumped ahead and was put right leaves minutes checked that are
+// yet to come. A run asked for then is of the minute it is, and the jobs of a
+// successor go on from there.
+// Guards I12.
+func TestRunJobAfterClockJump(t *testing.T) {
+	at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+		clk := &clock{}
+		r, st := &runs{}, &states{}
+		var last *cronv1.State
+		on := st.on("job")
+		spec := cron.Spec{
+			Jobs:    []cron.Job{{Name: "job", Spec: "*/10 * * * *", Action: r.action()}},
+			OnState: func(s *cronv1.State) { last = s; on(s) },
+		}
+		c, err := cron.Start(n, cron.WithClock(spec, clk.now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		clk.step(5 * time.Hour)
+		sleepUntil(t, "2026-09-28T10:08:30Z") // 15:08 is checked
+		clk.step(-5 * time.Hour)
+		for _, when := range []string{"2026-09-28T10:08:40Z", "2026-09-28T10:09:10Z"} {
+			sleepUntil(t, when)
+			if err := c.RunJob(t.Context(), n, "job"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		check(t, "runs", r.String(), "job 10:08 UTC; job 10:09 UTC")
+		check(t, "states", st.String(), "10:08:00; 10:09:00")
+
+		if err := n.Exit(t.Context(), c.Addr().PID(), "restart"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		spec.Resume = last
+		if _, err := cron.Start(n, cron.WithClock(spec, clk.now)); err != nil {
+			t.Fatal(err)
+		}
+		sleepUntil(t, "2026-09-28T10:20:30Z")
+		check(t, "resumed", r.String(), "job 10:08 UTC; job 10:09 UTC; job 10:10 UTC; job 10:20 UTC")
+	})
+}
+
+// A run missed that its job still owes, as when the clock stepped forward or
+// the host was suspended, starts before one asked for, which would take its
+// place: beside it, in its place or not at all, by the job's Overlap.
+// Guards I12.
+func TestRunJobStartsWhatIsOwedFirst(t *testing.T) {
+	for _, tc := range []struct {
+		overlap  cron.Overlap
+		want     error
+		started  string
+		failures string
+		states   string
+	}{
+		{cron.Allow, nil, "job 11:00 UTC; job 11:07 UTC", "", "11:00:00; 11:07:00"},
+		{cron.Forbid, cron.ErrRunning, "job 11:00 UTC", "", "11:00:00"},
+		{cron.Replace, nil, "job 11:00 UTC; job 11:07 UTC", "11:00 replaced", "11:00:00; 11:07:00"},
+	} {
+		t.Run(tc.overlap.String(), func(t *testing.T) {
+			at(t, "2026-09-28T10:07:30Z", func(t *testing.T, n *proc.Node, _ *logBuf) {
+				clk := &clock{}
+				started, f, st := &runs{}, &failures{}, &states{}
+				c, err := cron.Start(n, cron.WithClock(cron.Spec{
+					Jobs: []cron.Job{{
+						Name: "job", Spec: "0 * * * *", StartingDeadline: 30 * time.Minute, Overlap: tc.overlap,
+						Action: deaf(started), OnFailure: f.on,
+					}},
+					OnState: st.on("job"),
+				}, clk.now))
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				clk.step(time.Hour) // the process has yet to read it
+				if err := c.RunJob(t.Context(), n, "job"); !errors.Is(err, tc.want) {
+					t.Errorf("RunJob: %v, want %v", err, tc.want)
+				}
+				synctest.Wait()
+				check(t, "started", started.String(), tc.started)
+				check(t, "failures", f.String(), tc.failures)
+				check(t, "states", st.String(), tc.states)
+			})
+		})
+	}
 }

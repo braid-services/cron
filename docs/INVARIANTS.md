@@ -82,18 +82,20 @@ disabled.
   `resumeAgain`, a resumed job owed its last run again: TestChild,
   TestRunJobAfterClockStep, TestStartingDeadline; FuzzCron (Runs, 2 s).
   `enableCatchesUp`, an enabled job owed what it missed:
-  TestEnableOwesNothingMissed; FuzzCron (Runs, 3 s). `utcActivation`, activation rounded down to a UTC minute:
-  TestActivationInLocalMinute; FuzzCron (Runs). `reopenMinute`, activation
-  before the last minute checked: TestActivationAfterClockStep; FuzzCron (Runs).
+  TestEnableOwesNothingMissed; FuzzCron (Runs, 3 s). `utcActivation`,
+  activation rounded down to a UTC minute: TestActivationInLocalMinute;
+  FuzzCron (Runs). `reopenMinute`, activation before the last minute
+  checked: TestActivationAfterClockStep; FuzzCron (Runs).
 
 ## I03 A clock stepped back runs nothing again, and is read again within a minute
 
-Once the wall clock steps back, nothing runs until it is past the last
-minute checked again, not even a job added meanwhile. Either way it
-steps, the process reads it again within a minute.
+Once the wall clock steps back, nothing runs on its schedule until it is
+past the last minute checked again, not even a job added meanwhile. Either
+way it steps, the process reads it again within a minute.
 
-- **Enforced by:** `loop` ticks only once `now` is past `checked` and a
-  minute; `wait` is a minute at most; `control` respects `checked`
+- **Enforced by:** `check` ticks only once `now` is past `checked` and a
+  minute; `wait` is a minute at most; `control` takes `since`, for a job
+  added or enabled, no earlier than `checked`
 - **Builds on:** nothing of proc's
 - **Guards:** TestActivationAfterClockStep, TestClockSteppedBack,
   TestClockSteppedBackPutRight, FuzzCron
@@ -268,28 +270,33 @@ disabling one disabled included.
 `RunJob` starts a run at once, whatever the job's schedule and whether it is
 disabled or not, under its `Overlap` and `Timeout`, and answers while the run
 goes. The run's `Time` is the minute then on the job's clock, but never before
-the last minute checked or the job's last run. It is then the job's last
-run: the `State` names it, and none of the schedule in that minute starts
-after it. With `Forbid`, while a run of the job goes, it is `ErrRunning`, and
-neither a run nor the `State` is changed, as when the run cannot start.
+the job's last run. It is then the job's last run: the `State` names it, and
+none of the schedule in that minute starts after it. One the job owed by then
+starts before it, and is not lost to it. With `Forbid`, while a run of the job
+goes, that one included, it is `ErrRunning`, and neither a run nor the `State`
+is changed, as when the run cannot start.
 
-- **Enforced by:** `control` takes the later of the job's last run and
-  `minute`, of a time no earlier than the last minute checked; `start`, the
+- **Enforced by:** `control` has `check` start what is due by the minute it
+  is, then takes the later of the job's last run and `minute`; `start`, the
   schedule's too, sets `j.last` once the run is spawned, and nothing if it is
   not; `control` reports the `State` then
 - **Builds on:** proc's I21 (a monitor fires once, when it is due), I31 (a
   link fires once, when it is due)
-- **Guards:** TestRunJob, TestRunJobAfterClockStep, TestRunJobDisabledOrGone,
-  TestRunJobFromAnotherNode, TestRunJobIsTheMinutesRun, TestRunJobTimeout,
-  TestRunJobWhileTheNodeStops, FuzzCron
+- **Guards:** TestRunJob, TestRunJobAfterClockJump, TestRunJobAfterClockStep,
+  TestRunJobDisabledOrGone, TestRunJobFromAnotherNode,
+  TestRunJobIsTheMinutesRun, TestRunJobStartsWhatIsOwedFirst,
+  TestRunJobTimeout, TestRunJobWhileTheNodeStops, FuzzCron
 - **FuzzCron:** Runs, State, Control
 - **Broken on purpose:** `runForgotten`, not the job's last run:
-  TestRunJob, TestRunJobAfterClockStep, TestRunJobDisabledOrGone,
-  TestRunJobIsTheMinutesRun; FuzzCron (State, 2 s). `runUnreported`, no
-  `State` reported: the same four; FuzzCron (State, 2 s). `runGoesBack`, a
-  `Time` before the job's last run: TestRunJobAfterClockStep; FuzzCron (Runs,
-  1 s). `runInUTCMinute`, a `Time` by UTC's minutes:
-  TestRunJobIsTheMinutesRun among six; FuzzCron (Runs, 2 s).
+  TestRunJobIsTheMinutesRun among six and the package's example; FuzzCron
+  (State, 2 s). `runUnreported`, no `State` reported: the same; FuzzCron
+  (State, 2 s). `runGoesBack`, a `Time` before the job's last run:
+  TestRunJobAfterClockStep; FuzzCron (Runs, 3 s). `runInCheckedMinute`, a
+  `Time` no earlier than the last minute checked: TestRunJobAfterClockJump,
+  TestRunJobAfterClockStep; FuzzCron (Runs, 2 s). `runTakesPlace`, a run
+  owed lost to it: TestRunJobStartsWhatIsOwedFirst; FuzzCron (Runs, 2 s).
+  `runInUTCMinute`, a `Time` by UTC's minutes: TestRunJobIsTheMinutesRun
+  among eight; FuzzCron (Runs, 2 s).
   `runNotDisabled`, a disabled job refused: TestRunJobDisabledOrGone;
   FuzzCron (Control, 2 s). `refusedCounts`, a run refused counted as come
   due: TestRunJob; FuzzCron (State, 2 s). `runNotStarted`, a run that could
@@ -302,6 +309,11 @@ neither a run nor the `State` is changed, as when the run cannot start.
 - An `add` from another incarnation of the cron process's node is refused
   (`local` compares incarnations), but no test reaches it: within one
   binary a PID of the node's own name is routed to the node itself.
+- A job removed and added again is a new one to the `State`, which does not
+  name what ran before. A process restarted on a clock stepped back may start
+  one of those minutes again; so may one restarted once the clock is put
+  right, within the `StartingDeadline`, if `RunJob` ran the job meanwhile. No
+  test asks for either (DESIGN's "Changing jobs").
 - A run once in a cluster is not at most once: around a change of leader
   it may start twice (the README's "Once in a cluster").
 - FuzzCron runs one node with fixed offsets, without a supervisor. Tests

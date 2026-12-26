@@ -138,12 +138,12 @@ bug utcMinute FuzzCron Runs $cron 's/later\(later\(j\.last, j\.since\), minute\.
 # A resumed job runs again the minute its State names.
 bug resumeAgain FuzzCron Runs $cron 's/f\.last, f\.since = t\.AsTime\(\)\.In\(j\.Location\), time\.Time\{\}/f.last, f.since = t.AsTime().In(j.Location).Add(-time.Nanosecond), time.Time{}/'
 # A job added or enabled on a clock stepped back catches up on checked minutes.
-bug reopenMinute FuzzCron Runs $cron 's/now := later\(c\.checked, c\.now\(\)\)/now := c.now()/'
+bug reopenMinute FuzzCron Runs $cron 's/since := later\(c\.checked, now\)/since := now/'
 # Activation rounded down to a UTC minute can predate a local minute.
-bug utcActivation FuzzCron Runs $cron 's/j\.fresh\(now\)/j.fresh(now.Truncate(time.Minute))/g'
+bug utcActivation FuzzCron Runs $cron 's/j\.fresh\((now|since)\)/j.fresh($1.Truncate(time.Minute))/g'
 # A clock stepped back runs again what it checked before: a job added
 # meanwhile runs minutes already checked.
-bug stepBack FuzzCron Runs $cron 's/if !now\.Before\(c\.checked\.Add\(time\.Minute\)\) \{/if now.Truncate(time.Minute) != c.checked {/'
+bug stepBack FuzzCron Runs $cron 's/if now\.Before\(c\.checked\.Add\(time\.Minute\)\) \{/if now.Truncate(time.Minute) == c.checked {/'
 # A clock stepped back and put right is read again only when the minute
 # checked comes round on it.
 bug uncappedWait FuzzCron Runs $cron 's/d := min\(c\.checked\.Add\(time\.Minute\)\.Sub\(now\), time\.Minute\)/d := c.checked.Add(time.Minute).Sub(now)/'
@@ -175,7 +175,7 @@ bug failsNormal FuzzCron OnFailure $cron 's/\tcase d\.Reason == proc\.ReasonNorm
 # A run is not linked to the cron process, and outlives it.
 bug unlinked FuzzCron 'Ends|OnFailure' $cron 's/\}, proc\.LinkParent\(\), proc\.WithLabel\(/}, proc.WithLabel(/'
 # EnableJob starts a run missed while the job was disabled.
-bug enableCatchesUp FuzzCron Runs $cron 's/j\.Disabled, j\.since = false, now/j.Disabled = false/'
+bug enableCatchesUp FuzzCron Runs $cron 's/j\.Disabled, j\.since = false, since/j.Disabled = false/'
 # AddJob of a name taken adds a second job of that name.
 bug addReplaces - - $cron 's/\t\tif c\.find\(j\.Name\) != nil \{\n\t\t\treturn ErrJobExists\n\t\t\}\n//'
 # AddJob is taken from another node, whose id names another job, or none.
@@ -194,6 +194,11 @@ bug runGoesBack FuzzCron 'Runs|State' $cron 's/j\.at\(later\(j\.last, j\.minute\
 # RunJob's run is of UTC's minute, not the job's, and the schedule's of the
 # same minute starts as well.
 bug runInUTCMinute FuzzCron Runs $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(later(j.last, now.Truncate(time.Minute)))/'
+# RunJob's run is of the last minute checked, one yet to come once a clock
+# that jumped ahead is put right.
+bug runInCheckedMinute FuzzCron 'Runs|State' $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(later(j.last, j.minute(since)))/'
+# RunJob's run takes the place of one missed that the job still owes.
+bug runTakesPlace FuzzCron 'Runs|State|Control' $cron 's/\t\tc\.check\(now\)\n//'
 # RunJob does not run a disabled job.
 bug runNotDisabled FuzzCron Control $cron 's/(\t\tj := c\.find\(op\.Run\)\n\t\tif j == nil) \{/$1 || j.Disabled {/'
 # A run that Forbid refuses RunJob counts as come due.

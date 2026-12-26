@@ -63,7 +63,7 @@ type Run struct {
 	Job string
 	// Time is the minute the run was due, in its job's Location. A run
 	// that starts late, within its job's StartingDeadline, keeps it. One
-	// that RunJob starts was due in the minute it starts in.
+	// that RunJob starts was due as it starts: see RunJob.
 	Time time.Time
 	// Deadline is when the run is told to exit, from its job's Timeout:
 	// zero for a job with none.
@@ -271,12 +271,15 @@ func (c Crontab) DisableJob(ctx context.Context, from proc.Caller, name string) 
 // OnFailure hears. With Overlap Forbid it is ErrRunning, and no run, while
 // the job's previous run goes. A disabled job runs too, and stays disabled.
 //
-// The run's Time is the current minute on the job's clock, or, once the
-// clock has stepped back, the latest minute checked or run. It counts as the
+// The run's Time is the current minute on the job's clock, or that of the
+// job's last run if the clock has stepped back behind it. It counts as the
 // run of that minute, in the State too: a scheduled one still to start in
-// it does not. One that has started has the same Time. A RunJob that fails
-// with its ctx may have started the run, as any call that ends so may have
-// been handled.
+// it does not. One that has started has the same Time. A run missed that the
+// job still owes, by its StartingDeadline, starts first: with Overlap Forbid,
+// RunJob is then ErrRunning.
+//
+// A RunJob that fails with its ctx may have started the run, as any call that
+// ends so may have been handled.
 func (c Crontab) RunJob(ctx context.Context, from proc.Caller, name string) error {
 	return c.control(ctx, from, &cronv1.Control{Op: &cronv1.Control_Run{Run: name}})
 }
@@ -468,8 +471,7 @@ func (c *cron) loop() error {
 	for {
 		c.expire()
 		now := c.now()
-		if !now.Before(c.checked.Add(time.Minute)) {
-			c.tick(now.Truncate(time.Minute))
+		if c.check(now) {
 			continue
 		}
 		m, err := c.p.ReceiveTimeout(c.wait(now))
@@ -522,6 +524,16 @@ func (c *cron) going(name string) iter.Seq[*run] {
 			}
 		}
 	}
+}
+
+// check starts what is due by the minute now is in, and reports whether that
+// minute was yet to be checked.
+func (c *cron) check(now time.Time) bool {
+	if now.Before(c.checked.Add(time.Minute)) {
+		return false
+	}
+	c.tick(now.Truncate(time.Minute))
+	return true
 }
 
 // tick starts the runs due by now, a minute. One that Overlap Forbid skips
@@ -618,8 +630,9 @@ func (c *cron) failed(j *job, r Run, reason string) {
 }
 
 func (c *cron) control(m proc.Msg[*cronv1.Control]) error {
+	now := c.now()
 	// A clock step back does not reopen a minute already checked.
-	now := later(c.checked, c.now())
+	since := later(c.checked, now)
 	switch op := m.Body.GetOp().(type) {
 	case *cronv1.Control_Add:
 		if !c.local(m.From) {
@@ -633,7 +646,7 @@ func (c *cron) control(m proc.Msg[*cronv1.Control]) error {
 		if c.find(j.Name) != nil {
 			return ErrJobExists
 		}
-		c.jobs = append(c.jobs, j.fresh(now))
+		c.jobs = append(c.jobs, j.fresh(since))
 	case *cronv1.Control_Remove:
 		if c.find(op.Remove) == nil {
 			return ErrNoJob
@@ -645,7 +658,7 @@ func (c *cron) control(m proc.Msg[*cronv1.Control]) error {
 			return ErrNoJob
 		}
 		if j.Disabled {
-			j.Disabled, j.since = false, now
+			j.Disabled, j.since = false, since
 		}
 	case *cronv1.Control_Disable:
 		j := c.find(op.Disable)
@@ -658,6 +671,9 @@ func (c *cron) control(m proc.Msg[*cronv1.Control]) error {
 		if j == nil {
 			return ErrNoJob
 		}
+		// A run missed and still owed starts first: this one would be the
+		// job's last, and it would not.
+		c.check(now)
 		// Its last run may be of a later minute, by a State's clock or by this
 		// one before it stepped back.
 		if err := c.start(j, j.at(later(j.last, j.minute(now)))); err != nil {

@@ -69,10 +69,10 @@ at 01:30 EDT on November 1, not again at 01:30 EST. `Next` gives the same
 answers, so it previews exactly what runs.
 
 The cron process checks the wall clock at the start of every minute. A
-clock stepped back runs nothing until it is past the last minute checked
-again, so no minute runs twice; one stepped forward skips the minutes
-between, as a process that was not running would. A `Timeout` is time
-elapsed, whatever the wall clock does meanwhile.
+clock stepped back starts nothing on a schedule until it is past the last
+minute checked again, so no minute runs twice; one stepped forward skips
+the minutes between, as a process that was not running would. A `Timeout`
+is time elapsed, whatever the wall clock does meanwhile.
 
 ## Runs
 
@@ -203,7 +203,9 @@ the minute it starts in, on the job's clock, and never one before the
 job's last run; it counts as the run of that minute: a run of the schedule
 in the same minute has the same `Time`, or, if it has yet to start, does
 not. So an effect keyed on `Run.Time` happens once a minute at most,
-however often the job is asked for.
+however often the job is asked for. A missed run that the job still owes,
+by its `StartingDeadline`, starts first, and with `Forbid` it is then the
+run that goes.
 
 Changes last as long as the cron process. One its supervisor restarts, or
 the next leader starts, runs its `Spec`'s jobs again, resumed from the
@@ -244,9 +246,10 @@ A console cannot add a job: `AddJob` alone hands its Go functions over.
   process.
 - `OnFailure` hears every run of its job that ends with another reason
   than `normal`, with that reason.
-- `RunJob` starts a run at once, in the minute it is on the job's clock, a
-  disabled job's too, unless `Forbid` keeps it from starting; it counts as
-  the run of that minute.
+- `RunJob` starts a run at once, a disabled job's too, unless `Forbid` keeps
+  it from starting. It is the job's run of the minute it is on the job's
+  clock, or of its last run's if that is later, and takes the place of none
+  that was owed before.
 - `State` says, for each job, the last minute a run of it came due:
   started, by the schedule or `RunJob`, or skipped by `Forbid`.
 - The cron process waits on nothing but its mailbox and the clock.
