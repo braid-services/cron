@@ -1,5 +1,23 @@
 # Changes
 
+## Unreleased
+
+### Added
+
+- `Crontab.RunJob` starts a run of a job now, from any node, under its
+  `Overlap` and `Timeout`: a console's button, or what a program does as it
+  starts, needs no way around the cron process, and no lock of its own beside
+  `Forbid`. It is `ErrNoJob` for a job there is not, and the new `ErrRunning`
+  for one with `Forbid` whose previous run goes. A disabled job runs too. The
+  run's `Time` is the minute it starts in, and the `State` names it: see
+  [Changing jobs](README.md#changing-jobs).
+- `braid.cron.v1.Control` has `run`, the call `RunJob` makes. A cron process
+  of v0.7.0 or before answers it with the error `cron: a Control without an
+  op`, and runs nothing. All else is as it was: nodes of both releases share
+  a cluster, and each resumes from the other's `State`.
+- The README shows how a program on one node, with no leader, keeps its
+  `State`: [Missed runs, and resuming](README.md#missed-runs-and-resuming).
+
 ## v0.7.0 (2026-12-21)
 
 Requires Go 1.27.5, whose `time` fixes the zone bounds that `Next` relies on

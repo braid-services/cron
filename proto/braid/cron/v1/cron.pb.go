@@ -25,8 +25,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Control changes the jobs of a running cron process. Every op is a call,
-// answered with google.protobuf.Empty or an error.
+// Control changes the jobs of a running cron process, or runs one. Every op
+// is a call, answered with google.protobuf.Empty or an error; an op the
+// process does not know is an error.
 type Control struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Op:
@@ -35,6 +36,7 @@ type Control struct {
 	//	*Control_Remove
 	//	*Control_Enable
 	//	*Control_Disable
+	//	*Control_Run
 	Op            isControl_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -113,6 +115,15 @@ func (x *Control) GetDisable() string {
 	return ""
 }
 
+func (x *Control) GetRun() string {
+	if x != nil {
+		if x, ok := x.Op.(*Control_Run); ok {
+			return x.Run
+		}
+	}
+	return ""
+}
+
 type isControl_Op interface {
 	isControl_Op()
 }
@@ -136,9 +147,16 @@ type Control_Enable struct {
 }
 
 type Control_Disable struct {
-	// The name of a job to keep but not run until it is enabled. Runs
-	// already going go on.
+	// The name of a job to keep but not run on its schedule until it is
+	// enabled. Runs already going go on.
 	Disable string `protobuf:"bytes,4,opt,name=disable,proto3,oneof"`
+}
+
+type Control_Run struct {
+	// The name of a job to start a run of now, a disabled one too, as its
+	// overlap and timeout say. The answer comes once the run has started: an
+	// error if the job forbids overlap and its previous run still goes.
+	Run string `protobuf:"bytes,5,opt,name=run,proto3,oneof"`
 }
 
 func (*Control_Add) isControl_Op() {}
@@ -149,10 +167,13 @@ func (*Control_Enable) isControl_Op() {}
 
 func (*Control_Disable) isControl_Op() {}
 
+func (*Control_Run) isControl_Op() {}
+
 // State is what a cron process remembers of its jobs: for each, the minute
-// its last run came due, whether it started or Overlap Forbid skipped it. A
-// cron process that resumes from it catches up on the runs missed since, as
-// far as each job's starting deadline allows.
+// its last run came due, whether it started or Overlap Forbid skipped it; a
+// run that a Control asked for is due in the minute it starts in. A cron
+// process that resumes from it catches up on the runs missed since, as far
+// as each job's starting deadline allows.
 type State struct {
 	state         protoimpl.MessageState            `protogen:"open.v1"`
 	LastRun       map[string]*timestamppb.Timestamp `protobuf:"bytes,1,rep,name=last_run,json=lastRun,proto3" json:"last_run,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -201,12 +222,13 @@ var File_braid_cron_v1_cron_proto protoreflect.FileDescriptor
 
 const file_braid_cron_v1_cron_proto_rawDesc = "" +
 	"\n" +
-	"\x18braid/cron/v1/cron.proto\x12\rbraid.cron.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"s\n" +
+	"\x18braid/cron/v1/cron.proto\x12\rbraid.cron.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x87\x01\n" +
 	"\aControl\x12\x12\n" +
 	"\x03add\x18\x01 \x01(\x04H\x00R\x03add\x12\x18\n" +
 	"\x06remove\x18\x02 \x01(\tH\x00R\x06remove\x12\x18\n" +
 	"\x06enable\x18\x03 \x01(\tH\x00R\x06enable\x12\x1a\n" +
-	"\adisable\x18\x04 \x01(\tH\x00R\adisableB\x04\n" +
+	"\adisable\x18\x04 \x01(\tH\x00R\adisable\x12\x12\n" +
+	"\x03run\x18\x05 \x01(\tH\x00R\x03runB\x04\n" +
 	"\x02op\"\x9d\x01\n" +
 	"\x05State\x12<\n" +
 	"\blast_run\x18\x01 \x03(\v2!.braid.cron.v1.State.LastRunEntryR\alastRun\x1aV\n" +
@@ -253,6 +275,7 @@ func file_braid_cron_v1_cron_proto_init() {
 		(*Control_Remove)(nil),
 		(*Control_Enable)(nil),
 		(*Control_Disable)(nil),
+		(*Control_Run)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

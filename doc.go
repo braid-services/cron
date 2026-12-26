@@ -22,7 +22,7 @@
 // A run missed while the process was not running is skipped, unless its job
 // has a StartingDeadline; the process reports each job's last run as a
 // State (OnState), and one started from it (Resume) owes what was missed
-// since.
+// since. RunJob starts a run of a job at once, whatever its schedule.
 //
 // Only this node's jobs are its: every node that starts a cron process runs
 // its jobs. For a job that runs once in the cluster, run the cron process
@@ -33,7 +33,7 @@
 // keys its effect on Run.Time, or fences with the lease's term.
 //
 // A Crontab, the cron process's address, adds a job from the process's
-// node, and enables, disables or removes one from any node, as a console
-// can through braid.services/inspect, calling the process with a
+// node, and runs, enables, disables or removes one from any node, as a
+// console can through braid.services/inspect, calling the process with a
 // braid.cron.v1.Control. The process's inspect map lists its jobs.
 package cron

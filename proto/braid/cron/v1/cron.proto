@@ -8,8 +8,9 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "braid.services/cron/proto/braid/cron/v1;cronv1";
 
-// Control changes the jobs of a running cron process. Every op is a call,
-// answered with google.protobuf.Empty or an error.
+// Control changes the jobs of a running cron process, or runs one. Every op
+// is a call, answered with google.protobuf.Empty or an error; an op the
+// process does not know is an error.
 message Control {
   oneof op {
     // A job its caller left in the cron package under this id. A job holds
@@ -21,16 +22,21 @@ message Control {
     // The name of a disabled job to run again on its schedule, from the
     // minute after. Runs it missed while disabled are not caught up.
     string enable = 3;
-    // The name of a job to keep but not run until it is enabled. Runs
-    // already going go on.
+    // The name of a job to keep but not run on its schedule until it is
+    // enabled. Runs already going go on.
     string disable = 4;
+    // The name of a job to start a run of now, a disabled one too, as its
+    // overlap and timeout say. The answer comes once the run has started: an
+    // error if the job forbids overlap and its previous run still goes.
+    string run = 5;
   }
 }
 
 // State is what a cron process remembers of its jobs: for each, the minute
-// its last run came due, whether it started or Overlap Forbid skipped it. A
-// cron process that resumes from it catches up on the runs missed since, as
-// far as each job's starting deadline allows.
+// its last run came due, whether it started or Overlap Forbid skipped it; a
+// run that a Control asked for is due in the minute it starts in. A cron
+// process that resumes from it catches up on the runs missed since, as far
+// as each job's starting deadline allows.
 message State {
   map<string, google.protobuf.Timestamp> last_run = 1;
 }

@@ -158,7 +158,7 @@ bug nthWeek FuzzNext Next $spec 's/\(d-1\)\/7\+1/(d-1)\/7/'
 # Next looks ten years ahead, and misses February 29 on a weekday.
 bug shortSearch - - $spec 's/const maxYears = 41/const maxYears = 10/'
 # Forbid starts a run beside the previous one.
-bug forbidAllows FuzzCron 'Runs|State|Ends|OnFailure' $cron 's/(\t\t\tj\.last = due\n)\t\t\treturn true\n/$1/'
+bug forbidAllows FuzzCron 'Runs|State|Ends|OnFailure' $cron 's/\t\t\treturn ErrRunning\n/\t\t\tbreak\n/'
 # Replace leaves the previous run going.
 bug replaceKeeps FuzzCron 'Ends|OnFailure' $cron 's/_ = c\.p\.Exit\(old\.pid, ReasonReplaced\)/_ = old/'
 # A run past its Timeout is not told to exit.
@@ -169,7 +169,7 @@ bug wallTimeout FuzzCron 'Ends|OnFailure' $cron 's/time\.Until\(r\.deadline\)/r.
 bug lostTimeout FuzzCron 'Ends|OnFailure' $cron 's/(\tfor _, r := range c\.runs \{\n)(\t\tif !r\.deadline\.IsZero\(\) && time\.Until\(r\.deadline\) <= 0 \{)/$1\t\tif c.find(r.r.Job) == nil {\n\t\t\tr.deadline = time.Time{}\n\t\t}\n$2/'
 # Forbid's skipped run does not count as come due: the State leaves it
 # out, and the run starts late once the previous one ends.
-bug forbidForgets FuzzCron 'State|Runs' $cron 's/(c\.p\.Log\(\)\.Info\("cron: skipped a run[^\n]*\n)\t\t\tj\.last = due\n/$1/'
+bug forbidForgets FuzzCron 'State|Runs' $cron 's/(c\.p\.Log\(\)\.Info\("cron: skipped a run[^\n]*\n)\t\t\tj\.last, came = due, true\n/$1\t\t\tcame = true\n/'
 # A run that ends normally is reported a failure.
 bug failsNormal FuzzCron OnFailure $cron 's/\tcase d\.Reason == proc\.ReasonNormal:\n\t\tj\.failure = ""\n//'
 # A run is not linked to the cron process, and outlives it.
@@ -183,7 +183,23 @@ bug addAnywhere - - $cron 's/\t\tif !c\.local\(m\.From\) \{/\t\tif false {/'
 # Disabling a job there is not succeeds.
 bug disableNothing FuzzCron Control $cron 's/(\t\tj := c\.find\(op\.Disable\)\n\t\tif j == nil \{\n\t\t\treturn )ErrNoJob/${1}nil/'
 # A run that cannot start counts as come due, and no successor starts it.
-bug spawnFailCounts - - $cron 's/(func \(c \*cron\) start\(j \*job, due time\.Time\) bool \{\n)/$1\tj.last = due\n/; s/\t\tc\.failed\(j, r, err\.Error\(\)\)\n\t\treturn false/\t\tc.failed(j, r, err.Error())\n\t\treturn true/'
+bug spawnFailCounts - - $cron 's/(\t\t\tc\.failed\(j, r, err\.Error\(\)\)\n)/$1\t\t\tj.last, came = due, true\n/'
+# RunJob's run is not its job's last.
+bug runForgotten FuzzCron 'State|Runs' $cron 's/(\t\tif err := c\.start\(j, j\.at\(later\(j\.last)/\t\tlast := j.last\n$1/; s/(\t\tif err := c\.start\(j, j\.at\(later\([^\n]*\n\t\t\treturn err\n\t\t\}\n)/$1\t\tj.last = last\n/'
+# The State does not tell of RunJob's run until another comes due.
+bug runUnreported FuzzCron State $cron 's/(\t\tif err := c\.start\(j, j\.at\(later\([^\n]*\n\t\t\treturn err\n\t\t\}\n)\t\tc\.report\(c\.state\(\)\)\n/$1/'
+# RunJob runs a job in a minute before its last run's, and the State goes
+# back.
+bug runGoesBack FuzzCron 'Runs|State' $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(j.minute(now))/'
+# RunJob's run is of UTC's minute, not the job's, and the schedule's of the
+# same minute starts as well.
+bug runInUTCMinute FuzzCron Runs $cron 's/j\.at\(later\(j\.last, j\.minute\(now\)\)\)/j.at(later(j.last, now.Truncate(time.Minute)))/'
+# RunJob does not run a disabled job.
+bug runNotDisabled FuzzCron Control $cron 's/(\t\tj := c\.find\(op\.Run\)\n\t\tif j == nil) \{/$1 || j.Disabled {/'
+# A run that Forbid refuses RunJob counts as come due.
+bug refusedCounts FuzzCron State $cron 's/\t\t\treturn ErrRunning\n/\t\t\tj.last = r.Time\n\t\t\treturn ErrRunning\n/'
+# RunJob says that a run which could not start did.
+bug runNotStarted - - $cron 's/(\t\tif err := c\.start\(j, j\.at\(later\([^\n]*; )err != nil \{/$1errors.Is(err, ErrRunning) {/'
 # The cron process replies to a caller of another node on its own
 # goroutine, which waits for a dial.
 bug replyInline - - $cron 's/\t\t\tif c\.local\(m\.From\) \{/\t\t\tif true {/'

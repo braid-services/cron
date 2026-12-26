@@ -116,6 +116,41 @@ it takes over from did not start, starts then. A cron process a
 supervisor restarts starts again from its `Spec`'s jobs, resumed from the
 last `State` it reported.
 
+A program on one node, with no leader to keep its `State`, keeps it
+itself, in a file say, and catches up on what it missed while it was not
+running. `OnState` runs on the cron process's goroutine and must not block,
+so it leaves the write to another:
+
+```go
+states := make(chan *cronv1.State, 1)
+go func() {
+	for s := range states {
+		if err := save(path, s); err != nil { // writes a new file, then renames it
+			log.Print(err)
+		}
+	}
+}()
+
+last, err := load(path) // nil if there is no file yet
+c, err := cron.Start(node, cron.Spec{
+	Jobs:   jobs, // each with the StartingDeadline it may be late by
+	Resume: last,
+	OnState: func(s *cronv1.State) {
+		select {
+		case <-states: // one not written yet, that s takes the place of
+		default:
+		}
+		states <- s
+	},
+})
+```
+
+A `State` not written when the program dies is lost, so a run may start
+again: an action that must not repeat keys its effect on `Run.Time`. A job
+in no `State` owes nothing, so the first time the program runs, `RunJob`
+starts it without waiting for its schedule. The whole program is the
+[package's example](example_test.go).
+
 ## Once in a cluster
 
 Every node that starts a cron process runs its jobs. For a job that runs
@@ -146,17 +181,29 @@ c.AddJob(ctx, node, job)           // only from c's node: a job holds Go functio
 c.DisableJob(ctx, node, "nightly") // from any node
 c.EnableJob(ctx, node, "nightly")  // runs from the next minute; nothing missed is caught up
 c.RemoveJob(ctx, node, "nightly")
+c.RunJob(ctx, node, "nightly")     // runs now
 
 c = cron.Named("a", "cron") // a cron process by its node and name
 ```
 
 `c` is a `cron.Crontab`, what `cron.Start` returns. Each change takes who
 asks, the node or a process from inside its handler (`proc.Self(ctx)` in
-an actor's), as an address's `Call` does, and fails with `cron.ErrNoJob`
-or `cron.ErrJobExists` when it should. A removed job's runs already going
-go on, each until it ends or its `Timeout`; how they end is told to no
-one, unless a job is added again under the name, which counts them as its
-own.
+an actor's), as an address's `Call` does, and fails with `cron.ErrNoJob`,
+`cron.ErrJobExists` or `cron.ErrRunning` when it should. A removed job's
+runs already going go on, each until it ends or its `Timeout`; how they
+end is told to no one, unless a job is added again under the name, which
+counts them as its own.
+
+`RunJob` starts a run under the job's `Overlap` and `Timeout`, and returns
+once it has started. With `Forbid` it fails with `cron.ErrRunning` while a
+run of the job goes, and a run of the schedule due while this one goes is
+skipped, so an action needs no lock of its own to run on a schedule and on
+demand. A disabled job runs too, and stays disabled. The run's `Time` is
+the minute it starts in, on the job's clock, and never one before the
+job's last run; it counts as the run of that minute: a run of the schedule
+in the same minute has the same `Time`, or, if it has yet to start, does
+not. So an effect keyed on `Run.Time` happens once a minute at most,
+however often the job is asked for.
 
 Changes last as long as the cron process. One its supervisor restarts, or
 the next leader starts, runs its `Spec`'s jobs again, resumed from the
@@ -170,11 +217,11 @@ The cron process's inspect map, which `Node.Inspect` returns and
 serves, lists every job: its spec and zone, when it runs next or that it
 is disabled, when it last ran, how many runs are going, and why the last
 to end failed. Through an Inspector made with `AllowActions()`, a console
-enables, disables or removes a job by calling the cron process with a
+runs, enables, disables or removes a job by calling the cron process with a
 `braid.cron.v1.Control`, the message the methods above send:
 
 ```go
-body, _ := anypb.New(&cronv1.Control{Op: &cronv1.Control_Disable{Disable: "nightly-report"}})
+body, _ := anypb.New(&cronv1.Control{Op: &cronv1.Control_Run{Run: "nightly-report"}})
 _, err := inspectv1.NewInspectorClient(conn).Call(ctx, &inspectv1.CallRequest{
 	Target: &inspectv1.Target{Kind: &inspectv1.Target_Name{Name: "cron"}},
 	Body:   body,
@@ -197,8 +244,11 @@ A console cannot add a job: `AddJob` alone hands its Go functions over.
   process.
 - `OnFailure` hears every run of its job that ends with another reason
   than `normal`, with that reason.
+- `RunJob` starts a run at once, in the minute it is on the job's clock, a
+  disabled job's too, unless `Forbid` keeps it from starting; it counts as
+  the run of that minute.
 - `State` says, for each job, the last minute a run of it came due:
-  started, or skipped by `Forbid`.
+  started, by the schedule or `RunJob`, or skipped by `Forbid`.
 - The cron process waits on nothing but its mailbox and the clock.
 
 [docs/INVARIANTS.md](docs/INVARIANTS.md) has each, the code that keeps it,
@@ -208,17 +258,17 @@ and the proc invariants it builds on.
 
 Two fuzzers check the promises above against a reckoning of their own.
 One reads `Parse`'s doc apart from `Parse` and walks minute by minute
-what it names, through zones whose clocks go forward and back by an hour,
-half an hour, or a part of a minute: `Next` must find the walk's first
-minute. The other drives a cron process through time passing, the clock
-stepped back and forward, runs that succeed, fail, panic or hang, jobs
-disabled, enabled, removed and added, and restarts from the last `State`,
-and works out from each job's `Schedule` alone which runs start, how each
-ends, what `OnFailure` hears and what `State` says. Each bug of a list of
-those found in the code it was ported from, or that the checks were
-written to catch, put back into the code, must fail a test, and one that
-a fuzzer can reach must be found by it too. Coverage is 100%, and
-mutation testing runs every week.
+what it names, through zones whose clocks go forward and back by an
+hour, half an hour, or a part of a minute: `Next` must find the walk's
+first minute. The other drives a cron process through time passing, the
+clock stepped back and forward, runs that succeed, fail, panic or hang,
+jobs run by `RunJob`, disabled, enabled, removed and added, and restarts
+from the last `State`, and works out from each job's `Schedule` alone
+which runs start, how each ends, what `OnFailure` hears and what `State`
+says. Each bug of a list of those found in the code it was ported from,
+or that the checks were written to catch, put back into the code, must
+fail a test, and one that a fuzzer can reach must be found by it too.
+Coverage is 100%, and mutation testing runs every week.
 
 ## Documentation
 

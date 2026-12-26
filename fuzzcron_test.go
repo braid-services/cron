@@ -23,15 +23,16 @@ import (
 
 // FuzzCron reads bytes as operations on a cron process in a synctest
 // bubble: time passing, the wall clock stepped back or forward, runs that
-// succeed, fail, panic or hang, jobs disabled, enabled, removed and added
-// again, and the process restarted from the last State it reported. A
+// succeed, fail, panic or hang, jobs run by RunJob, disabled, enabled,
+// removed and added again, and the process restarted from the last State it
+// reported. A
 // reckoning of the process, worked out from each job's Schedule alone, says
 // when it wakes, which run each minute owes, and how each run ends; the
 // checker compares every run started, every end of a run that hangs, what
 // OnFailure heard and what OnState reported, at the time each happened,
 // and fails with the promise first broken: Runs, Ends, OnFailure, State or
 // Control.
-// Guards I02, I03, I04, I05, I06, I07, I08, I09, I11.
+// Guards I02, I03, I04, I05, I06, I07, I08, I09, I11, I12.
 func FuzzCron(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},
@@ -54,6 +55,15 @@ func FuzzCron(f *testing.F) {
 		{1, 8, 7, 0, 1, 40},                      // a restart resumes
 		{3, 13, 1, 6, 7, 0, 2, 33, 7, 0},         // a restart after two hours forward
 		{1, 30, 2, 48, 0, 30, 7, 0, 1, 20},       // an hour back, a restart behind
+		{8, 0, 1, 3, 8, 0, 8, 0, 1, 3},           // every run by RunJob, once and twice at once
+		{3, 13, 8, 1, 0, 60, 8, 1, 1, 12},        // five run so hangs: Forbid refuses another, and skips
+		{3, 14, 8, 2, 0, 5, 8, 2, 1, 4},          // two run so hangs: Replace
+		{4, 0, 8, 0, 1, 3, 5, 0, 1, 2},           // every run while disabled, then enabled
+		{6, 3, 8, 3, 6, 3, 8, 3, 1, 1},           // hourly run once removed, and once added again
+		{0, 19, 8, 2, 1, 4},                      // two run in the local minute its next is due in
+		{0, 19, 8, 2, 2, 48, 8, 2, 8, 0, 7, 0},   // two and every run after an hour back, then a restart
+		{1, 59, 2, 32, 2, 15, 2, 12, 8, 3, 1, 1}, // hourly run as its late one is owed
+		{7, 0, 8, 1, 3, 13, 8, 1, 7, 0, 8, 1},    // five run in each incarnation, one ended by a restart
 	} {
 		f.Add(seed)
 	}
@@ -97,6 +107,7 @@ const (
 	opEnable
 	opRemoveOrAdd
 	opRestart
+	opRun
 	opCount
 )
 
@@ -201,6 +212,8 @@ func (w *cronWorld) do(op, arg byte) {
 		w.control(op%opCount, int(arg%4))
 	case opRestart:
 		w.restart()
+	case opRun:
+		w.runJob(int(arg % 4))
 	}
 }
 
@@ -326,7 +339,7 @@ func (w *cronWorld) control(op byte, i int) {
 		since = w.m.checked
 	}
 	k := slices.IndexFunc(w.m.jobs, func(j *mjob) bool { return j.i == i })
-	var err, want error
+	var err error
 	switch op {
 	case opDisable:
 		err = w.tab.DisableJob(ctx, w.n, name)
@@ -347,9 +360,41 @@ func (w *cronWorld) control(op byte, i int) {
 			w.m.jobs = append(w.m.jobs, &mjob{i: i, since: since})
 		}
 	}
+	var want error
 	if k < 0 && op != opRemoveOrAdd {
 		want = cron.ErrNoJob
 	}
+	w.answered(op, name, err, want)
+}
+
+// runJob asks for a run of job i, which is that of the minute the wall clock
+// is in, by the job's clock, or of a later one checked or run before.
+func (w *cronWorld) runJob(i int) {
+	name, now := fuzzJobs[i].name, time.Now()
+	err := w.tab.RunJob(w.t.Context(), w.n, name)
+	want := cron.ErrNoJob
+	if j := w.m.find(name); j != nil {
+		wall := w.clk.now()
+		if wall.Before(w.m.checked) {
+			wall = w.m.checked
+		}
+		l := wall.In(fuzzJobs[i].loc)
+		due := time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), 0, 0, l.Location()).UTC()
+		if due.Before(j.last) {
+			due = j.last
+		}
+		want = cron.ErrRunning
+		if w.launch(now, j, due) {
+			want, j.last = nil, due
+			w.m.report(now)
+		}
+	}
+	w.answered(opRun, name, err, want)
+}
+
+// answered checks the answer to op of the job called name, and has the
+// process go round after it.
+func (w *cronWorld) answered(op byte, name string, err, want error) {
 	if !errors.Is(err, want) || (want == nil) != (err == nil) {
 		w.broken = append(w.broken, fmt.Sprintf("Control: %v: op %d of %s answered %v, want %v", time.Since(fuzzStart), op, name, err, want))
 	}
@@ -411,38 +456,49 @@ func (w *cronWorld) tick(now, minute time.Time) {
 			continue
 		}
 		started, j.last = true, due
-		prev := slices.DeleteFunc(slices.Clone(m.runs), func(r *mrun) bool { return fuzzJobs[r.i].name != fj.name })
-		if len(prev) > 0 && fj.overlap == cron.Forbid {
-			continue
-		}
-		if fj.overlap == cron.Replace {
-			for _, r := range prev {
-				if r.ending == "" {
-					r.ending = cron.ReasonReplaced
-				}
-			}
-		}
-		m.add(now, "start %s %s %d", fj.name, due.Format(time.DateTime), w.inc)
-		r := &mrun{i: j.i, due: due}
-		if fj.timeout > 0 {
-			r.deadline = now.Add(fj.timeout)
-		}
-		switch w.modes[j.i].Load() {
-		case modeOK:
-			r.ending = proc.ReasonNormal
-		case modeFail:
-			r.ending = "failed"
-		case modePanic:
-			r.ending = "panic"
-		case modeHang:
-			r.hang = true
-		}
-		m.runs = append(m.runs, r)
+		w.launch(now, j, due)
 	}
 	m.checked = minute
-	if !started {
-		return
+	if started {
+		m.report(now)
 	}
+}
+
+// launch starts j's run due at due, unless Forbid keeps it from starting.
+func (w *cronWorld) launch(now time.Time, j *mjob, due time.Time) bool {
+	m, fj := &w.m, fuzzJobs[j.i]
+	prev := slices.DeleteFunc(slices.Clone(m.runs), func(r *mrun) bool { return r.i != j.i })
+	if len(prev) > 0 && fj.overlap == cron.Forbid {
+		return false
+	}
+	if fj.overlap == cron.Replace {
+		for _, r := range prev {
+			if r.ending == "" {
+				r.ending = cron.ReasonReplaced
+			}
+		}
+	}
+	m.add(now, "start %s %s %d", fj.name, due.Format(time.DateTime), w.inc)
+	r := &mrun{i: j.i, due: due}
+	if fj.timeout > 0 {
+		r.deadline = now.Add(fj.timeout)
+	}
+	switch w.modes[j.i].Load() {
+	case modeOK:
+		r.ending = proc.ReasonNormal
+	case modeFail:
+		r.ending = "failed"
+	case modePanic:
+		r.ending = "panic"
+	case modeHang:
+		r.hang = true
+	}
+	m.runs = append(m.runs, r)
+	return true
+}
+
+// report is the State reported at now: each job's last run.
+func (m *reckoning) report(now time.Time) {
 	var last []string
 	m.resume = map[string]time.Time{}
 	for _, j := range m.jobs {

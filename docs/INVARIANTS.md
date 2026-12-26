@@ -33,6 +33,7 @@ alone. The fuzzer's runs are random: a time is one run's.
 - [I09](#i09-the-state-names-each-jobs-last-run-come-due): The State names each job's last run come due
 - [I10](#i10-the-cron-process-waits-on-nothing-but-its-mailbox-and-the-clock): The cron process waits on nothing but its mailbox and the clock
 - [I11](#i11-a-control-is-answered-with-what-it-did): A Control is answered with what it did
+- [I12](#i12-runjob-starts-the-jobs-run-of-the-minute-as-its-overlap-lets-it): RunJob starts the job's run of the minute, as its Overlap lets it
 
 ## I01 A schedule names the minutes its spec does
 
@@ -79,9 +80,9 @@ disabled.
   starts: TestFirstRunIsTheMinuteAfterStart, TestResumeMidMinute,
   TestChild among 18 tests; FuzzCron (Runs, 5 s).
   `resumeAgain`, a resumed job owed its last run again: TestChild,
-  TestStartingDeadline; FuzzCron (Runs, 2 s). `enableCatchesUp`, an
-  enabled job owed what it missed: TestEnableOwesNothingMissed; FuzzCron
-  (Runs, 3 s). `utcActivation`, activation rounded down to a UTC minute:
+  TestRunJobAfterClockStep, TestStartingDeadline; FuzzCron (Runs, 2 s).
+  `enableCatchesUp`, an enabled job owed what it missed:
+  TestEnableOwesNothingMissed; FuzzCron (Runs, 3 s). `utcActivation`, activation rounded down to a UTC minute:
   TestActivationInLocalMinute; FuzzCron (Runs). `reopenMinute`, activation
   before the last minute checked: TestActivationAfterClockStep; FuzzCron (Runs).
 
@@ -135,7 +136,7 @@ job's clock. A deadline however long finds it.
 A run due while one of its job goes starts beside it (`Allow`), is skipped
 (`Forbid`), or starts once the one going is told to exit with reason
 `replaced` (`Replace`). A run going is one of the job's name, a removed
-job's included.
+job's and one that `RunJob` started included.
 
 - **Enforced by:** `start` takes the first of `going` for `Forbid`, all of
   them for `Replace`, none for `Allow`
@@ -147,6 +148,7 @@ job's included.
   TestAJobAddedAgainHasItsRuns, TestOverlap, TestOverlapWithSeveralRuns,
   TestStateCountsASkippedRun; FuzzCron (Runs, 2 s). `replaceKeeps`, no
   `Exit`: TestOverlap, TestOverlapWithSeveralRuns; FuzzCron (Ends, 3 s).
+  Both fail TestRunJob too.
 
 ## I06 A run past its Timeout is told to exit, by time elapsed
 
@@ -204,20 +206,23 @@ is one, and otherwise to no one.
 ## I09 The State names each job's last run come due
 
 The `State` reported to `OnState`, whenever a run comes due, names for
-each job the minute of its last run that came due: one that started, or
-one `Forbid` skipped. A run that could not start did not come due. Each
-supervised child keeps its own restart state and inspect map; neither the
-caller nor `OnState` can change what it resumes.
+each job the minute of its last run that came due: one that started, by
+the schedule or `RunJob`, or one `Forbid` skipped. A run that could not
+start did not come due. Each supervised child keeps its own restart state
+and inspect map; neither the caller nor `OnState` can change what it
+resumes.
 
-- **Enforced by:** `start` sets `j.last` once the run is spawned or
-  skipped, and `tick` reports when one was; `Child` uses `actor.ChildInstance`
-  (actor I26), `build` copies `Resume` and `report` copies for `OnState`
+- **Enforced by:** `start` sets `j.last` once the run is spawned, and `tick`
+  when it was skipped; `tick` reports when one was, and `control` when
+  `RunJob` started one; `Child` uses `actor.ChildInstance` (actor I26),
+  `build` copies `Resume` and `report` copies for `OnState`
 - **Builds on:** nothing of proc's
 - **Guards:** TestChild, TestChildInstances, TestRunDueWhileTheNodeStops,
   TestStateCountsASkippedRun, FuzzCron
 - **FuzzCron:** State
 - **Broken on purpose:** `forbidForgets`, a skipped run not counted:
-  TestStateCountsASkippedRun, TestOverlap; FuzzCron (State, 4 s).
+  TestStateCountsASkippedRun, TestOverlap, TestAJobAddedAgainHasItsRuns,
+  TestRunJob; FuzzCron (State, 2 s).
   `spawnFailCounts`, a run that could not start counted:
   TestRunDueWhileTheNodeStops; no fuzzer, whose node does not stop.
   Share the process across children: TestChildInstances. Pass `Resume` or
@@ -241,9 +246,11 @@ link to yet, which would hold up the minute.
 ## I11 A Control is answered with what it did
 
 A `Control` that names a job the process does not have fails with
-`ErrNoJob`, an `add` of a name taken with `ErrJobExists`, and an `add`
-from another node, or of a job `AddJob` did not hand over, fails too; the
-rest succeed, enabling a job enabled or disabling one disabled included.
+`ErrNoJob`, an `add` of a name taken with `ErrJobExists`, a `run` of a job
+that `Forbid` keeps from starting with `ErrRunning`, and an `add` from
+another node, or of a job `AddJob` did not hand over, or a `run` that
+could not start, fails too; the rest succeed, enabling a job enabled or
+disabling one disabled included.
 
 - **Enforced by:** `control`; `local`
 - **Builds on:** proc's I30 (a call is answered once, with its own
@@ -255,6 +262,40 @@ rest succeed, enabling a job enabled or disabling one disabled included.
   `addAnywhere`: TestAddJobOnlyFromItsNode; no fuzzer, whose cron process
   has one node. `disableNothing`, a missing job disabled without an error:
   TestControl; FuzzCron (Control, 17 s, by fuzzing past the corpus).
+
+## I12 RunJob starts the job's run of the minute, as its Overlap lets it
+
+`RunJob` starts a run at once, whatever the job's schedule and whether it is
+disabled or not, under its `Overlap` and `Timeout`, and answers while the run
+goes. The run's `Time` is the minute then on the job's clock, but never before
+the last minute checked or the job's last run. It is then the job's last
+run: the `State` names it, and none of the schedule in that minute starts
+after it. With `Forbid`, while a run of the job goes, it is `ErrRunning`, and
+neither a run nor the `State` is changed, as when the run cannot start.
+
+- **Enforced by:** `control` takes the later of the job's last run and
+  `minute`, of a time no earlier than the last minute checked; `start`, the
+  schedule's too, sets `j.last` once the run is spawned, and nothing if it is
+  not; `control` reports the `State` then
+- **Builds on:** proc's I21 (a monitor fires once, when it is due), I31 (a
+  link fires once, when it is due)
+- **Guards:** TestRunJob, TestRunJobAfterClockStep, TestRunJobDisabledOrGone,
+  TestRunJobFromAnotherNode, TestRunJobIsTheMinutesRun, TestRunJobTimeout,
+  TestRunJobWhileTheNodeStops, FuzzCron
+- **FuzzCron:** Runs, State, Control
+- **Broken on purpose:** `runForgotten`, not the job's last run:
+  TestRunJob, TestRunJobAfterClockStep, TestRunJobDisabledOrGone,
+  TestRunJobIsTheMinutesRun; FuzzCron (State, 2 s). `runUnreported`, no
+  `State` reported: the same four; FuzzCron (State, 2 s). `runGoesBack`, a
+  `Time` before the job's last run: TestRunJobAfterClockStep; FuzzCron (Runs,
+  1 s). `runInUTCMinute`, a `Time` by UTC's minutes:
+  TestRunJobIsTheMinutesRun among six; FuzzCron (Runs, 2 s).
+  `runNotDisabled`, a disabled job refused: TestRunJobDisabledOrGone;
+  FuzzCron (Control, 2 s). `refusedCounts`, a run refused counted as come
+  due: TestRunJob; FuzzCron (State, 2 s). `runNotStarted`, a run that could
+  not start answered as one that did: TestRunJobWhileTheNodeStops; no fuzzer,
+  whose node does not stop. `forbidAllows`, as in I05: TestRunJob,
+  TestRunJobFromAnotherNode. `noTimeout`, as in I06: TestRunJobTimeout.
 
 ## What this map leaves open
 

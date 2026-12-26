@@ -82,12 +82,12 @@ call of `Next` per step, then walks the last minute.
 
 The process reports each job's last run, the minute it came due, as a
 `cronv1.State`, to `OnState` whenever a run comes due: one that started,
-or one `Forbid` skipped. A run that could not start, as when its node is
-stopping, did not come due, so a successor starts it late within its
-deadline. A process started from a `State` (`Resume`) owes each job what
-it missed since, and checks the minute it starts in at once: a successor
-that takes over in the middle of a minute starts the run due in it that
-its predecessor did not.
+by the schedule or `RunJob`, or one `Forbid` skipped. A run that could not
+start, as when its node is stopping, did not come due, so a successor
+starts it late within its deadline. A process started from a `State`
+(`Resume`) owes each job what it missed since, and checks the minute it
+starts in at once: a successor that takes over in the middle of a minute
+starts the run due in it that its predecessor did not.
 
 ## Once in a cluster
 
@@ -104,17 +104,49 @@ majority, would make a run at most once across leaders, at the price of
 that wait each minute with runs, and of a run lost when its leader falls
 after the commit. It is left for later.
 
+## A run asked for
+
+`RunJob` starts a run now: for a button in a console, or for what a program
+does as it starts. Its caller could call the action instead, and then the
+job's `Overlap` would not see it, nor its `Timeout`, `OnFailure`, `State` and
+the process list, and each action would keep a lock of its own. So the cron
+process starts it as it starts the schedule's: `start` is the same for both.
+
+- **The answer is that it started.** The cron process waits for no run, so
+  neither does the caller: how the run ends, `OnFailure` hears. `Forbid`
+  refuses it with `ErrRunning`, where it skips a run of the schedule: here
+  someone is there to be told, and nothing came due, so `State` is as it
+  was. A run that cannot start, as when the node stops, is likewise an error
+  to the caller alone.
+- **Its `Time` is the minute it starts in.** `Run.Time` is the key an action
+  that must not repeat uses, so it has to be one a run of the schedule would
+  have. A run asked for twice in a minute, or in the minute the schedule ran
+  it, has one key: a call tried again is a repeat, not a second effect. A
+  `Time` to the second would tell the two apart, and make every such retry
+  an effect more.
+- **It is the job's last run.** `State` names its minute, so a successor does
+  not start the schedule's run of that minute again, nor does the process
+  itself, if that run has yet to start: on a clock stepped forward, or in a
+  zone whose minutes start apart from UTC's. A run missed before it is not
+  caught up any more, as a missed run starts only if none came due since. By
+  a clock stepped back the minute would be one before the last run, and the
+  `State` would go back: `Time` is then the last minute checked, or the last
+  run's if that is later.
+- **A disabled job runs.** `Disabled` is about the schedule, and the request
+  is explicit. A job with no schedule, run on demand only, is one that is
+  disabled.
+
 ## Changing jobs
 
-A `Crontab` is the cron process's address. `EnableJob`, `DisableJob` and
-`RemoveJob` are calls of a `braid.cron.v1.Control`, from any node, and so
-is a console's: the Inspector's `Call` reaches a cron process with one,
-with nothing of cron's own. `AddJob` takes Go functions, which no message
-carries: it puts the job in a table of the package's under an id, which
-its `Control` names, and the cron process takes it from there. So it
-works from the cron process's node alone, this incarnation of it: an
-`add` from anywhere else is refused, and one that names an id `AddJob`
-did not hand over finds no job.
+A `Crontab` is the cron process's address. `EnableJob`, `DisableJob`,
+`RemoveJob` and `RunJob` are calls of a `braid.cron.v1.Control`, from any
+node, and so is a console's: the Inspector's `Call` reaches a cron process
+with one, with nothing of cron's own. `AddJob` takes Go functions, which
+no message carries: it puts the job in a table of the package's under an
+id, which its `Control` names, and the cron process takes it from there.
+So it works from the cron process's node alone, this incarnation of it: an
+`add` from anywhere else is refused, and one that names an id `AddJob` did
+not hand over finds no job.
 
 A job added or enabled owes nothing from before: its runs are due from
 the next local minute after both the change and the last tick. A restart
@@ -133,12 +165,12 @@ each ends, what `OnFailure` hears and what `State` says, and two fuzzers
 check it on every run against a reckoning of their own. `FuzzNext` reads
 `Parse`'s doc apart from `Parse`, and walks minute by minute what the
 reading names: `Parse` must refuse what the doc names no schedule by, and
-`Next` must find the walk's first minute. `FuzzCron` drives a cron
-process in a synctest bubble through time passing, clock steps, runs that
-fail, panic or hang, jobs changed and restarts, and works out from each
-job's `Schedule` alone when the process wakes, which run each minute owes
-and how each ends. A TLA+ model would check the same few decisions again;
-it comes if a bug put back escapes both.
+`Next` must find the walk's first minute. `FuzzCron` drives a cron process
+in a synctest bubble through time passing, clock steps, runs that fail,
+panic or hang, jobs run on demand and changed, and restarts, and works out
+from each job's `Schedule` alone when the process wakes, which run each
+minute owes and how each ends. A TLA+ model would check the same few
+decisions again; it comes if a bug put back escapes both.
 
 ## What is left open
 
