@@ -1,6 +1,13 @@
 # Changes
 
-## Unreleased
+## v0.7.1 (2026-12-26)
+
+A run of a job on demand. Nothing breaks: the API, the wire and the `State`
+format are v0.7.0's, with one call more. It requires what v0.7.0 did.
+
+```sh
+go get braid.services/cron@v0.7.1
+```
 
 ### Added
 
